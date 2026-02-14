@@ -1,0 +1,102 @@
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 60px;
+  padding: 0 24px;
+  background: var(--color-bg-white);
+  border-bottom: 1px solid var(--color-stone-200);
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.backBtn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-stone-200);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-stone-600);
+  transition: background 0.15s;
+}
+
+.backBtn:hover {
+  background: var(--color-stone-100);
+}
+
+.titleInput {
+  font-family: var(--font-heading);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 4px 0;
+}
+
+.titleInput:focus {
+  border-bottom: 2px solid var(--color-primary);
+}
+
+.connectionIndicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-xl);
+  background: var(--color-warning-bg);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-orange);
+}
+
+.connectionIcon {
+  color: var(--color-orange);
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.secondaryBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-stone-200);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-stone-600);
+  transition: background 0.15s;
+}
+
+.secondaryBtn:hover {
+  background: var(--color-stone-100);
+}
+
+.primaryBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 22px;
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  color: white;
+  transition: background 0.15s;
+}
+
+.primaryBtn:hover {
+  background: var(--color-primary-hover);
+}

@@ -1,0 +1,71 @@
+.page {
+  min-height: 100vh;
+  background: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px;
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error-border);
+  border-left: none;
+  border-right: none;
+  color: var(--color-error-dark);
+  font-size: 13px;
+}
+
+.banner svg {
+  color: var(--color-error);
+  flex-shrink: 0;
+}
+
+.bannerText {
+  flex: 1;
+}
+
+.bannerBtn {
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--color-error);
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: opacity 0.15s;
+}
+
+.bannerBtn:hover {
+  opacity: 0.9;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.centerPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+}
+
+.graphContainer {
+  position: absolute;
+  inset: 56px 0 0 0;
+}
+
+.graphLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--color-stone-400);
+  font-size: 14px;
+}

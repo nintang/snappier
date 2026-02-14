@@ -1,0 +1,151 @@
+.panel {
+  width: 340px;
+  flex-shrink: 0;
+  background: var(--color-bg-white);
+  border-right: 1px solid var(--color-stone-200);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+}
+
+.videoPlayer {
+  width: 100%;
+  height: 200px;
+  border-radius: var(--radius-lg);
+  background: var(--color-stone-900);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.playOverlay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.playBtn {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  background: var(--color-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.playText {
+  font-size: 12px;
+  color: var(--color-stone-400);
+}
+
+.progressBarBg {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-stone-200);
+  overflow: hidden;
+}
+
+.progressBarFill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color-primary);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.controlsLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.controlsRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.controlBtn {
+  color: var(--color-stone-400);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.controlBtn:hover {
+  color: var(--color-stone-600);
+}
+
+.controlBtnPlay {
+  color: var(--color-stone-900);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  font-weight: bold;
+}
+
+.timeDisplay {
+  font-size: 12px;
+  color: var(--color-stone-400);
+  font-variant-numeric: tabular-nums;
+}
+
+.timestamps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.timestampsLabel {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-stone-400);
+  letter-spacing: 1px;
+  margin-bottom: 4px;
+}
+
+.tsItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.tsTime {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-stone-400);
+  font-variant-numeric: tabular-nums;
+  width: 32px;
+  flex-shrink: 0;
+}
+
+.tsLabel {
+  font-size: 12px;
+  color: var(--color-stone-600);
+}

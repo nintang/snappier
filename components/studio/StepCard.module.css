@@ -1,0 +1,78 @@
+.card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-white);
+  border: 1px solid var(--color-stone-200);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.card:hover {
+  border-color: var(--color-stone-300);
+}
+
+.cardActive {
+  border-color: var(--color-primary);
+  border-width: 1.5px;
+}
+
+.number {
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  background: var(--color-stone-100);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-stone-500);
+  flex-shrink: 0;
+}
+
+.numberActive {
+  background: var(--color-primary);
+  color: white;
+}
+
+.info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.kind {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-stone-400);
+}
+
+.desc {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-stone-900);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.toggleIcon {
+  color: var(--color-success-light);
+}
+
+.actionIcon {
+  color: var(--color-stone-400);
+}
+
+.gripIcon {
+  color: var(--color-stone-300);
+}
