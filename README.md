@@ -1,1 +1,31 @@
-# TreeHacks
+# TreeHacks Chrome Extension + Next.js Demo
+
+## What this does
+1. Click the extension icon.
+2. It opens `record.html` in an extension tab with `?tabId=...`.
+3. Click **Start process**.
+4. The extension sends process data to Next.js (`POST /api/process`).
+5. It opens a new tab at `/process-completed?processId=...`.
+6. The Next.js page reads and displays that data.
+
+## Run Next.js app
+```bash
+npm install
+npm run dev
+```
+
+App URL: `http://localhost:3000`
+
+## Load extension in Chrome
+1. Go to `chrome://extensions`
+2. Enable **Developer mode**
+3. Click **Load unpacked**
+4. Choose `/Users/dn/Documents/GitHub.nosync/TreeHacks/chrome-extension`
+
+## Data passing strategy
+- The extension page (`record.html`) does a `fetch` to `http://localhost:3000/api/process`.
+- Next.js returns a `processId`.
+- The extension opens `http://localhost:3000/process-completed?processId=<id>`.
+- The page resolves the id and shows the payload.
+
+This keeps detailed payload out of query strings and gives you a clear place to validate/auth in production.
