@@ -1,0 +1,115 @@
+.drawer {
+  width: 300px;
+  flex-shrink: 0;
+  background: var(--color-bg-white);
+  border-left: 1px solid var(--color-stone-200);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+}
+
+.closeBtn {
+  color: var(--color-stone-400);
+  display: flex;
+  align-items: center;
+}
+
+.closeBtn:hover {
+  color: var(--color-stone-600);
+}
+
+.divider {
+  height: 1px;
+  background: var(--color-stone-200);
+}
+
+.stepLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-stone-600);
+}
+
+.sectionLabel {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-stone-400);
+  letter-spacing: 1px;
+}
+
+.variable {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.varName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+  font-family: monospace;
+}
+
+.varType {
+  font-size: 11px;
+  color: var(--color-stone-400);
+}
+
+.varExample {
+  font-size: 12px;
+  color: var(--color-stone-500);
+  padding: 4px 8px;
+  background: var(--color-stone-100);
+  border-radius: var(--radius-sm);
+  font-family: monospace;
+}
+
+.ioRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ioFrom {
+  color: var(--color-stone-900);
+  font-family: monospace;
+  font-weight: 500;
+}
+
+.ioArrow {
+  color: var(--color-stone-400);
+}
+
+.ioTo {
+  color: var(--color-stone-500);
+  font-family: monospace;
+}
+
+.toggleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.toggleLabel {
+  font-size: 12px;
+  color: var(--color-stone-600);
+}

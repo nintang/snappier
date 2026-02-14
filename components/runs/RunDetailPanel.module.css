@@ -1,0 +1,118 @@
+.panel {
+  width: 380px;
+  flex-shrink: 0;
+  background: var(--color-bg-white);
+  border-left: 1px solid var(--color-stone-200);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+}
+
+.closeBtn {
+  color: var(--color-stone-400);
+  display: flex;
+  align-items: center;
+}
+
+.closeBtn:hover {
+  color: var(--color-stone-600);
+}
+
+.divider {
+  height: 1px;
+  background: var(--color-stone-200);
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.metaRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.metaLabel {
+  font-size: 12px;
+  color: var(--color-stone-400);
+}
+
+.metaValue {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-stone-900);
+}
+
+.metaValueMono {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-stone-600);
+  font-family: monospace;
+}
+
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.sectionLabel {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-stone-400);
+  letter-spacing: 1px;
+}
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stepRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepLabel {
+  font-size: 13px;
+  color: var(--color-stone-700);
+}
+
+.openStudio {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-primary);
+  transition: opacity 0.15s;
+}
+
+.openStudio:hover {
+  opacity: 0.8;
+}

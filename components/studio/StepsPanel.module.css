@@ -1,0 +1,90 @@
+.panel {
+  background: var(--color-bg);
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+}
+
+.stepCount {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-primary);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-light);
+}
+
+.viewTabs {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--color-stone-200);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.viewTab {
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-stone-500);
+  background: var(--color-bg-white);
+  transition: all 0.15s;
+}
+
+.viewTab:hover {
+  background: var(--color-stone-100);
+}
+
+.viewTabActive {
+  background: var(--color-stone-900);
+  color: white;
+}
+
+.viewTabActive:hover {
+  background: var(--color-stone-900);
+}
+
+.stepsList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.addStep {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-stone-200);
+  color: var(--color-stone-400);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color 0.15s;
+}
+
+.addStep:hover {
+  border-color: var(--color-stone-300);
+  color: var(--color-stone-600);
+}

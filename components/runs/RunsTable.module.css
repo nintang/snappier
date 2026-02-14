@@ -1,0 +1,137 @@
+.panel {
+  flex: 1;
+  padding: 32px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.titleArea {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.title {
+  font-family: var(--font-heading);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--color-stone-900);
+  margin: 0;
+}
+
+.subtitle {
+  font-size: 14px;
+  color: var(--color-stone-500);
+  margin: 0;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+}
+
+.filterBtn {
+  padding: 6px 14px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-stone-600);
+  border: 1px solid var(--color-stone-200);
+  transition: all 0.15s;
+}
+
+.filterBtn:hover {
+  background: var(--color-stone-100);
+}
+
+.filterBtnActive {
+  background: var(--color-stone-900);
+  color: white;
+  border-color: var(--color-stone-900);
+}
+
+.filterBtnActive:hover {
+  background: var(--color-stone-900);
+}
+
+.table {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-stone-200);
+  overflow: hidden;
+}
+
+.tableHead {
+  display: flex;
+  padding: 12px 16px;
+  background: var(--color-stone-100);
+}
+
+.th {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-stone-500);
+  letter-spacing: 0.5px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  padding: 14px 16px;
+  border-top: 1px solid var(--color-stone-100);
+  background: var(--color-bg-white);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.row:hover {
+  background: var(--color-stone-50);
+}
+
+.rowSelected {
+  background: #FFF7F2;
+  border-color: var(--color-stone-200);
+}
+
+.rowSelected:hover {
+  background: #FFF7F2;
+}
+
+.cellName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+}
+
+.cell {
+  font-size: 12px;
+  color: var(--color-stone-500);
+}
+
+.cellMono {
+  font-size: 12px;
+  color: var(--color-stone-600);
+  font-variant-numeric: tabular-nums;
+}
+
+.cellMuted {
+  font-size: 12px;
+  color: var(--color-stone-400);
+}
+
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 500;
+}
