@@ -13,11 +13,18 @@ export async function POST(request: Request) {
   }
 
   const processId = randomUUID();
-  saveProcessResult(processId, {
+  await saveProcessResult(processId, {
     note: body.note,
     startedAt: body.startedAt,
     completedAt: body.completedAt,
     sourceTabId: body.sourceTabId ?? null,
+    video:
+      body.video && body.video.base64 && body.video.mimeType
+        ? {
+            base64: body.video.base64,
+            mimeType: body.video.mimeType,
+          }
+        : null,
   });
 
   return NextResponse.json({ processId });

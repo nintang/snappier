@@ -7,7 +7,7 @@ type Params = {
 
 export async function GET(_: Request, context: Params) {
   const { id } = await context.params;
-  const payload = getProcessResult(id);
+  const payload = await getProcessResult(id);
 
   if (!payload) {
     return NextResponse.json(

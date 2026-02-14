@@ -6,7 +6,7 @@ type Props = {
 
 export default async function ProcessCompletedPage({ searchParams }: Props) {
   const { processId } = await searchParams;
-  const payload = processId ? getProcessResult(processId) : null;
+  const payload = processId ? await getProcessResult(processId) : null;
 
   return (
     <main>
@@ -28,6 +28,15 @@ export default async function ProcessCompletedPage({ searchParams }: Props) {
             <li>Completed at: {payload.completedAt}</li>
             <li>Note: {payload.note}</li>
           </ul>
+          {payload.video ? (
+            <video
+              controls
+              style={{ width: "100%", marginTop: "1rem", borderRadius: "8px" }}
+              src={`data:${payload.video.mimeType};base64,${payload.video.base64}`}
+            />
+          ) : (
+            <p>No video was uploaded for this process.</p>
+          )}
         </>
       )}
     </main>
