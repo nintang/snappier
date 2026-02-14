@@ -25,6 +25,8 @@ export type TraceEventType =
   | "ui.input"
   | "ui.change"
   | "ui.submit"
+  | "ui.copy"
+  | "ui.paste"
   | "page.navigation"
   | "page.visibility"
   | "page.dom_summary"
@@ -64,6 +66,7 @@ export type UiClickEvent = TraceEventCommon & {
     testId?: string | null;
     nameAttr?: string | null;
     hasAriaLabel?: boolean;
+    ariaLabel?: string | null;
     hrefPath?: string | null;
     textSnippet?: string | null;
     isContentEditable?: boolean;
@@ -91,6 +94,7 @@ export type UiInputEvent = TraceEventCommon & {
   details: {
     inputType: string | null;
     valueLength: number | null;
+    textValue: string | null;
     sensitive: boolean;
     areaSource?: EventAreaSource;
   };
@@ -101,6 +105,22 @@ export type UiChangeEvent = TraceEventCommon & {
   details: {
     valueLength: number | null;
     sensitive: boolean;
+    areaSource?: EventAreaSource;
+  };
+};
+
+export type UiCopyEvent = TraceEventCommon & {
+  type: "ui.copy";
+  details: {
+    copiedText: string | null;
+    areaSource?: EventAreaSource;
+  };
+};
+
+export type UiPasteEvent = TraceEventCommon & {
+  type: "ui.paste";
+  details: {
+    pastedText: string | null;
     areaSource?: EventAreaSource;
   };
 };
@@ -175,6 +195,8 @@ export type TraceEvent =
   | UiKeyEvent
   | UiInputEvent
   | UiChangeEvent
+  | UiCopyEvent
+  | UiPasteEvent
   | UiSubmitEvent
   | PageNavigationEvent
   | PageVisibilityEvent
@@ -192,6 +214,8 @@ export type SemanticActionKind =
   | "search"
   | "open_menu"
   | "switch_tab"
+  | "copy"
+  | "paste"
   | "unknown";
 
 export type SemanticAction = {
@@ -230,7 +254,7 @@ export type SessionTraceV2 = {
   stats: SessionTraceStats;
 };
 
-type CompactActionType = "page.navigation" | "tab.activated" | "ui.click" | `keyboard.${string}`;
+type CompactActionType = "page.navigation" | "tab.activated" | "tab.updated" | "ui.click" | "ui.input" | "ui.copy" | "ui.paste" | `keyboard.${string}`;
 
 type CompactTraceAction = {
   t: number;
@@ -239,10 +263,20 @@ type CompactTraceAction = {
   urlRef: string | null;
   trigger?: PageNavigationEvent["details"]["trigger"];
   selector?: string;
+  label?: string;
   button?: number;
   x?: number;
   y?: number;
   textSnippet?: string;
+  ariaLabel?: string;
+  tagName?: string;
+  role?: string;
+  isButton?: boolean;
+  isLink?: boolean;
+  hrefPath?: string;
+  textValue?: string;
+  copiedText?: string;
+  pastedText?: string;
   count?: number;
 };
 
@@ -502,6 +536,8 @@ function normalizeTraceType(value: unknown): TraceEventType {
     raw === "ui.input" ||
     raw === "ui.change" ||
     raw === "ui.submit" ||
+    raw === "ui.copy" ||
+    raw === "ui.paste" ||
     raw === "page.navigation" ||
     raw === "page.visibility" ||
     raw === "page.dom_summary" ||
@@ -556,6 +592,7 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
       testId: normalizeNullableText(input.testId),
       nameAttr: normalizeNullableText(input.nameAttr),
       hasAriaLabel: normalizeBoolean(input.hasAriaLabel),
+      ariaLabel: normalizeNullableText(input.ariaLabel, 240),
       hrefPath: normalizeNullableText(input.hrefPath, 500),
       textSnippet: normalizeNullableText(input.textSnippet, 240),
       isContentEditable: normalizeBoolean(input.isContentEditable),
@@ -581,6 +618,7 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
     return {
       inputType: normalizeNullableText(input.inputType),
       valueLength: normalizeFiniteNumber(input.valueLength),
+      textValue: normalizeNullableText(input.textValue, 240),
       sensitive: normalizeBoolean(input.sensitive),
       areaSource,
     };
@@ -590,6 +628,20 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
     return {
       valueLength: normalizeFiniteNumber(input.valueLength),
       sensitive: normalizeBoolean(input.sensitive),
+      areaSource,
+    };
+  }
+
+  if (type === "ui.copy") {
+    return {
+      copiedText: normalizeNullableText(input.copiedText, 240),
+      areaSource,
+    };
+  }
+
+  if (type === "ui.paste") {
+    return {
+      pastedText: normalizeNullableText(input.pastedText, 240),
       areaSource,
     };
   }
@@ -736,7 +788,9 @@ function normalizeSemanticKind(value: unknown): SemanticActionKind {
     kind === "form_submit" ||
     kind === "search" ||
     kind === "open_menu" ||
-    kind === "switch_tab"
+    kind === "switch_tab" ||
+    kind === "copy" ||
+    kind === "paste"
   ) {
     return kind;
   }
@@ -818,7 +872,7 @@ function normalizeNavigationTrigger(value: unknown): PageNavigationEvent["detail
 
 function normalizeCompactActionType(value: unknown): CompactActionType | null {
   const type = normalizeText(value, "").toLowerCase();
-  if (type === "page.navigation" || type === "tab.activated" || type === "ui.click") {
+  if (type === "page.navigation" || type === "tab.activated" || type === "tab.updated" || type === "ui.click" || type === "ui.input" || type === "ui.copy" || type === "ui.paste") {
     return type;
   }
   if (type === "ui.keydown") return "keyboard.keydown";
@@ -891,12 +945,76 @@ function compactTraceForStorage(trace: SessionTraceV2): SessionTraceV3 {
       continue;
     }
 
+    if (event.type === "tab.updated") {
+      const updatedUrl = event.details.changedUrl || event.url;
+      kept.push({
+        t,
+        type: "tab.updated",
+        tabId,
+        urlRef: toUrlRef(updatedUrl),
+      });
+      keptEventCount += 1;
+      continue;
+    }
+
     if (event.type === "ui.keydown") {
       kept.push({
         t,
         type: "keyboard.keydown",
         tabId,
         urlRef: toUrlRef(event.url),
+      });
+      keptEventCount += 1;
+      continue;
+    }
+
+    if (event.type === "ui.input") {
+      const textValue = normalizeNullableText(
+        typeof event.details.textValue === "string" ? event.details.textValue : null,
+        240
+      );
+      if (textValue) {
+        kept.push({
+          t,
+          type: "ui.input",
+          tabId,
+          urlRef: toUrlRef(event.url),
+          label: normalizeNullableText(event.label, 240) || undefined,
+          selector: normalizeNullableText(event.selector, 500) || undefined,
+          textValue,
+        });
+        keptEventCount += 1;
+      }
+      continue;
+    }
+
+    if (event.type === "ui.copy") {
+      const copiedText = normalizeNullableText(
+        typeof event.details.copiedText === "string" ? event.details.copiedText : null,
+        240
+      );
+      kept.push({
+        t,
+        type: "ui.copy",
+        tabId,
+        urlRef: toUrlRef(event.url),
+        copiedText: copiedText || undefined,
+      });
+      keptEventCount += 1;
+      continue;
+    }
+
+    if (event.type === "ui.paste") {
+      const pastedText = normalizeNullableText(
+        typeof event.details.pastedText === "string" ? event.details.pastedText : null,
+        240
+      );
+      kept.push({
+        t,
+        type: "ui.paste",
+        tabId,
+        urlRef: toUrlRef(event.url),
+        pastedText: pastedText || undefined,
       });
       keptEventCount += 1;
       continue;
@@ -916,6 +1034,9 @@ function compactTraceForStorage(trace: SessionTraceV2): SessionTraceV3 {
     const selector = normalizeNullableText(event.selector, 500);
     if (selector) action.selector = selector;
 
+    const label = normalizeNullableText(event.label, 240);
+    if (label) action.label = label;
+
     const button = normalizeFiniteNumber(event.details.button);
     if (button !== null) action.button = Math.trunc(button);
 
@@ -927,6 +1048,21 @@ function compactTraceForStorage(trace: SessionTraceV2): SessionTraceV3 {
 
     const textSnippet = normalizeNullableText(event.details.textSnippet, 240);
     if (textSnippet) action.textSnippet = textSnippet;
+
+    const ariaLabel = normalizeNullableText(event.details.ariaLabel, 240);
+    if (ariaLabel) action.ariaLabel = ariaLabel;
+
+    const tagName = normalizeNullableText(event.details.tagName, 40);
+    if (tagName) action.tagName = tagName;
+
+    const role = normalizeNullableText(event.details.role, 80);
+    if (role) action.role = role;
+
+    if (event.details.isButton) action.isButton = true;
+    if (event.details.isLink) action.isLink = true;
+
+    const hrefPath = normalizeNullableText(event.details.hrefPath, 500);
+    if (hrefPath) action.hrefPath = hrefPath;
 
     const previous = kept[kept.length - 1];
     if (
@@ -986,7 +1122,7 @@ function inflateRawEventsFromCompactTrace(
     const url = urlRef && urlTable[urlRef] ? urlTable[urlRef] : null;
     const timestamp = new Date(fallbackStartedAtMs + elapsedMs).toISOString();
     const eventId = `${options.sessionId}-action-${rawEvents.length}`;
-    const selector = type === "ui.click" ? normalizeNullableText(entry.selector, 500) : null;
+    const selector = (type === "ui.click" || type === "ui.input") ? normalizeNullableText(entry.selector, 500) : null;
 
     if (type === "page.navigation") {
       rawEvents.push({
@@ -1035,7 +1171,32 @@ function inflateRawEventsFromCompactTrace(
       continue;
     }
 
+    if (type === "tab.updated") {
+      rawEvents.push({
+        eventId,
+        sessionId: options.sessionId,
+        type: "tab.updated",
+        timestamp,
+        elapsedMs,
+        tabId,
+        url,
+        pageTitle: null,
+        area: "navigation",
+        target: null,
+        selector: null,
+        label: null,
+        details: {
+          status: "complete",
+          changedUrl: url,
+          source: null,
+          contextConfidence: null,
+        },
+      });
+      continue;
+    }
+
     if (type === "ui.click") {
+      const entryAriaLabel = normalizeNullableText(entry.ariaLabel, 240);
       rawEvents.push({
         eventId,
         sessionId: options.sessionId,
@@ -1048,23 +1209,90 @@ function inflateRawEventsFromCompactTrace(
         area: "unknown",
         target: null,
         selector,
-        label: null,
+        label: normalizeNullableText(entry.label, 240),
         details: {
           button: normalizeFiniteNumber(entry.button),
           x: normalizeFiniteNumber(entry.x),
           y: normalizeFiniteNumber(entry.y),
-          role: null,
-          isButton: false,
-          isLink: false,
-          tagName: null,
+          role: normalizeNullableText(entry.role, 80),
+          isButton: Boolean(entry.isButton),
+          isLink: Boolean(entry.isLink),
+          tagName: normalizeNullableText(entry.tagName, 40),
           inputType: null,
           testId: null,
           nameAttr: null,
-          hasAriaLabel: false,
-          hrefPath: null,
+          hasAriaLabel: Boolean(entryAriaLabel),
+          ariaLabel: entryAriaLabel,
+          hrefPath: normalizeNullableText(entry.hrefPath, 500),
           textSnippet: normalizeNullableText(entry.textSnippet, 240),
           isContentEditable: false,
           targetFingerprint: null,
+        },
+      });
+      continue;
+    }
+
+    if (type === "ui.input") {
+      rawEvents.push({
+        eventId,
+        sessionId: options.sessionId,
+        type: "ui.input",
+        timestamp,
+        elapsedMs,
+        tabId,
+        url,
+        pageTitle: null,
+        area: "unknown",
+        target: null,
+        selector: normalizeNullableText(entry.selector, 500),
+        label: normalizeNullableText(entry.label, 240),
+        details: {
+          inputType: null,
+          valueLength: null,
+          textValue: normalizeNullableText(entry.textValue, 240),
+          sensitive: false,
+        },
+      });
+      continue;
+    }
+
+    if (type === "ui.copy") {
+      rawEvents.push({
+        eventId,
+        sessionId: options.sessionId,
+        type: "ui.copy",
+        timestamp,
+        elapsedMs,
+        tabId,
+        url,
+        pageTitle: null,
+        area: "unknown",
+        target: null,
+        selector: null,
+        label: null,
+        details: {
+          copiedText: normalizeNullableText(entry.copiedText, 240),
+        },
+      });
+      continue;
+    }
+
+    if (type === "ui.paste") {
+      rawEvents.push({
+        eventId,
+        sessionId: options.sessionId,
+        type: "ui.paste",
+        timestamp,
+        elapsedMs,
+        tabId,
+        url,
+        pageTitle: null,
+        area: "unknown",
+        target: null,
+        selector: null,
+        label: null,
+        details: {
+          pastedText: normalizeNullableText(entry.pastedText, 240),
         },
       });
       continue;
@@ -1251,7 +1479,7 @@ export async function getProcessResult(id: string) {
 
     const sourceTabIdRaw = normalizeFiniteNumber(parsed.sourceTabId);
     const sourceTabId = sourceTabIdRaw === null ? null : Math.trunc(sourceTabIdRaw);
-    const traceRecord = isRecord(parsed.trace) ? parsed.trace : null;
+    const traceRecord = isRecord(parsed.trace) ? (parsed.trace as unknown as Record<string, unknown>) : null;
     const traceWasCompact = Boolean(
       traceRecord && Array.isArray(traceRecord.actions) && isRecord(traceRecord.urlTable)
     );
@@ -1262,8 +1490,9 @@ export async function getProcessResult(id: string) {
     let migratedLegacyVideo = false;
     let video = normalizeVideoRef(parsed.video);
     if (!video && isRecord(parsed.video)) {
-      const mimeType = normalizeText(parsed.video.mimeType, "");
-      const legacyBase64Raw = parsed.video["base64"];
+      const videoRecord = parsed.video as unknown as Record<string, unknown>;
+      const mimeType = normalizeText(videoRecord.mimeType, "");
+      const legacyBase64Raw = videoRecord["base64"];
       const legacyBase64 = typeof legacyBase64Raw === "string" ? legacyBase64Raw.trim() : "";
       if (mimeType && legacyBase64) {
         const bytes = Buffer.from(legacyBase64, "base64");

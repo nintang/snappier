@@ -1,3 +1,4 @@
+(() => {
 const EVENT_RECORDER_START = "TREEHACKS_EVENT_RECORDER_START";
 const EVENT_RECORDER_STOP = "TREEHACKS_EVENT_RECORDER_STOP";
 const MAX_EVENTS = 5000;
@@ -255,7 +256,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       return t === "password" || t === "email" || t === "tel" || t === "number";
     }
 
-    return element instanceof HTMLTextAreaElement;
+    return false;
   }
 
   function classifyKey(event) {
@@ -452,14 +453,15 @@ if (!window.__treeHacksEventRecorderInstalled) {
         : null;
     const nameAttr =
       element instanceof Element ? toShortText(element.getAttribute("name"), 120) : null;
-    const hasAriaLabel =
-      element instanceof Element ? Boolean(toShortText(element.getAttribute("aria-label"), 160)) : false;
     const hrefPath =
       element instanceof HTMLAnchorElement ? toPathname(element.href) : null;
     const textSnippet = getTextSnippet(element);
     const isContentEditable =
       element instanceof Element ? element.isContentEditable : false;
     const targetFingerprint = getTargetFingerprint(element);
+
+    const ariaLabel =
+      element instanceof Element ? sanitizeTextSnippet(element.getAttribute("aria-label") || "") : null;
 
     pushEvent("ui.click", element, {
       button: typeof event.button === "number" ? event.button : null,
@@ -472,7 +474,8 @@ if (!window.__treeHacksEventRecorderInstalled) {
       inputType,
       testId,
       nameAttr,
-      hasAriaLabel,
+      hasAriaLabel: Boolean(ariaLabel),
+      ariaLabel,
       hrefPath,
       textSnippet,
       isContentEditable,
@@ -512,9 +515,13 @@ if (!window.__treeHacksEventRecorderInstalled) {
     const element = getTargetElement(event.target);
     const sensitive = isSensitiveField(element);
     let valueLength = null;
+    let textValue = null;
 
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
       valueLength = element.value.length;
+      if (!sensitive) {
+        textValue = sanitizeTextSnippet(element.value);
+      }
     } else if (element instanceof HTMLSelectElement) {
       valueLength = element.value.length;
     }
@@ -522,6 +529,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
     pushEvent("ui.input", element, {
       sensitive,
       valueLength,
+      textValue,
       inputType: toShortText(event.inputType || "", 80),
     });
     maybeEmitDomSummary("post_interaction");
@@ -540,6 +548,39 @@ if (!window.__treeHacksEventRecorderInstalled) {
       metaKey: Boolean(event.metaKey),
       sensitive,
     });
+  }
+
+  function onCopy(event) {
+    const element = getTargetElement(event.target);
+    let copiedText = null;
+
+    if (event.clipboardData) {
+      copiedText = sanitizeTextSnippet(event.clipboardData.getData("text/plain") || "");
+    }
+    if (!copiedText) {
+      const selection = window.getSelection();
+      if (selection) {
+        copiedText = sanitizeTextSnippet(selection.toString());
+      }
+    }
+
+    pushEvent("ui.copy", element, {
+      copiedText,
+    });
+  }
+
+  function onPaste(event) {
+    const element = getTargetElement(event.target);
+    let pastedText = null;
+
+    if (event.clipboardData) {
+      pastedText = sanitizeTextSnippet(event.clipboardData.getData("text/plain") || "");
+    }
+
+    pushEvent("ui.paste", element, {
+      pastedText,
+    });
+    maybeEmitDomSummary("post_interaction");
   }
 
   function onHistoryNavigation() {
@@ -607,6 +648,8 @@ if (!window.__treeHacksEventRecorderInstalled) {
     document.addEventListener("input", onInput, true);
     document.addEventListener("change", onChange, true);
     document.addEventListener("submit", onSubmit, true);
+    document.addEventListener("copy", onCopy, true);
+    document.addEventListener("paste", onPaste, true);
 
     if (isTopFrame) {
       window.addEventListener("popstate", onHistoryNavigation, true);
@@ -621,6 +664,8 @@ if (!window.__treeHacksEventRecorderInstalled) {
     document.removeEventListener("input", onInput, true);
     document.removeEventListener("change", onChange, true);
     document.removeEventListener("submit", onSubmit, true);
+    document.removeEventListener("copy", onCopy, true);
+    document.removeEventListener("paste", onPaste, true);
 
     if (isTopFrame) {
       window.removeEventListener("popstate", onHistoryNavigation, true);
@@ -722,3 +767,4 @@ if (!window.__treeHacksEventRecorderInstalled) {
     }
   });
 }
+})();

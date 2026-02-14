@@ -20,6 +20,31 @@ function toPathname(urlValue: string | null | undefined) {
   }
 }
 
+const SEARCH_ENGINE_PATTERNS: { host: RegExp; param: string; name: string }[] = [
+  { host: /(?:^|\.)google\.[a-z.]+$/i, param: "q", name: "Google" },
+  { host: /(?:^|\.)bing\.com$/i, param: "q", name: "Bing" },
+  { host: /(?:^|\.)duckduckgo\.com$/i, param: "q", name: "DuckDuckGo" },
+  { host: /(?:^|\.)yahoo\.com$/i, param: "p", name: "Yahoo" },
+];
+
+function extractSearchQuery(urlValue: string | null | undefined): { query: string; engine: string } | null {
+  if (!urlValue) return null;
+  try {
+    const url = new URL(urlValue);
+    for (const pattern of SEARCH_ENGINE_PATTERNS) {
+      if (pattern.host.test(url.hostname) && url.pathname.startsWith("/search")) {
+        const query = url.searchParams.get(pattern.param);
+        if (query && query.trim()) {
+          return { query: query.trim(), engine: pattern.name };
+        }
+      }
+    }
+  } catch {
+    // ignore invalid URLs
+  }
+  return null;
+}
+
 function clampConfidence(value: number) {
   if (!Number.isFinite(value)) return 0.5;
   return Math.min(1, Math.max(0, value));
@@ -110,6 +135,7 @@ type EditBuffer = {
   url: string | null;
   label: string | null;
   selector: string | null;
+  textValue: string | null;
   evidenceEventIds: string[];
 };
 
@@ -119,14 +145,18 @@ function flushEditBuffer(actions: SemanticAction[], buffer: EditBuffer, actionIn
   const isSearch = probe.includes("search") || probe.includes("query") || probe.includes("find");
   const kind: SemanticActionKind = isSearch ? "search" : "form_edit";
   const fieldName = normalizedLabel ? `"${normalizedLabel}"` : "a field";
+  const textPart = buffer.textValue ? ` with text "${buffer.textValue}"` : "";
   const description = isSearch
-    ? `Edited search input ${fieldName} in ${buffer.area}`
-    : `Edited ${fieldName} in ${buffer.area}`;
-  const confidenceReason = isSearch
-    ? "Detected search-like input from label/selector context."
-    : normalizedLabel
-      ? "Observed grouped field edits with a readable label."
-      : "Observed grouped field edits without a stable label.";
+    ? `Typed${textPart ? ` "${buffer.textValue}"` : ""} in search input ${fieldName} in ${buffer.area}`
+    : `Typed${textPart} in ${fieldName} in ${buffer.area}`;
+  const confidence = buffer.textValue ? 0.92 : normalizedLabel ? 0.84 : 0.7;
+  const confidenceReason = buffer.textValue
+    ? "Observed field edit with captured text content."
+    : isSearch
+      ? "Detected search-like input from label/selector context."
+      : normalizedLabel
+        ? "Observed grouped field edits with a readable label."
+        : "Observed grouped field edits without a stable label.";
 
   actions.push(
     createAction({
@@ -136,7 +166,7 @@ function flushEditBuffer(actions: SemanticAction[], buffer: EditBuffer, actionIn
       endMs: buffer.endMs,
       tabId: buffer.tabId,
       description,
-      confidence: normalizedLabel ? 0.84 : 0.7,
+      confidence,
       confidenceReason,
       url: buffer.url,
       area: buffer.area,
@@ -248,7 +278,9 @@ function classifyClick(event: Extract<TraceEvent, { type: "ui.click" }>) {
         : kind === "open_menu"
           ? "Opened menu"
           : "Clicked element";
-  const description = label ? `${phrase} "${label}" in ${event.area}` : `${phrase} in ${event.area}`;
+  const ariaLabel = normalizeText(event.details.ariaLabel);
+  const bestLabel = label && !isGenericLabel(label) ? label : ariaLabel || textSnippet || label;
+  const description = bestLabel ? `${phrase} "${bestLabel}" in ${event.area}` : `${phrase} in ${event.area}`;
 
   const reasonParts = [
     ...(positiveSignals.length > 0 ? [`Signals: ${positiveSignals.join(", ")}.`] : []),
@@ -297,6 +329,9 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
         if (editBuffer) {
           flushEditBuffer(actions, editBuffer, actionIndex++);
         }
+        const inputTextValue = event.type === "ui.input" && event.details.textValue
+          ? event.details.textValue
+          : null;
         editBuffer = {
           startMs: event.elapsedMs,
           endMs: event.elapsedMs,
@@ -305,11 +340,15 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
           url: eventUrl,
           label: event.label,
           selector: event.selector,
+          textValue: inputTextValue,
           evidenceEventIds: [event.eventId],
         };
       } else if (editBuffer) {
         editBuffer.endMs = event.elapsedMs;
         editBuffer.evidenceEventIds.push(event.eventId);
+        if (event.type === "ui.input" && event.details.textValue) {
+          editBuffer.textValue = event.details.textValue;
+        }
       }
 
       continue;
@@ -320,19 +359,31 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
       editBuffer = null;
     }
 
-    if (event.type === "page.navigation") {
+    if (event.type === "page.navigation" || event.type === "tab.updated") {
       const toPath = toPathname(eventUrl);
-      const description = toPath ? `Navigated to ${toPath}` : "Navigated to a new page";
+      const searchHit = extractSearchQuery(eventUrl);
+      const kind: SemanticActionKind = searchHit ? "search" : "navigate";
+      const description = searchHit
+        ? `Searched "${searchHit.query}" on ${searchHit.engine}`
+        : toPath
+          ? `Navigated to ${toPath}`
+          : "Navigated to a new page";
+      const confidence = searchHit ? 0.95 : event.type === "page.navigation" ? 0.95 : 0.88;
+      const confidenceReason = searchHit
+        ? `Search query extracted from ${searchHit.engine} URL.`
+        : event.type === "page.navigation"
+          ? "Direct page.navigation signal from instrumentation."
+          : "Page load detected via tab.updated signal.";
       actions.push(
         createAction({
           index: actionIndex++,
-          kind: "navigate",
+          kind,
           startMs: event.elapsedMs,
           endMs: event.elapsedMs,
           tabId: event.tabId,
           description,
-          confidence: 0.95,
-          confidenceReason: "Direct page.navigation signal from instrumentation.",
+          confidence,
+          confidenceReason,
           url: eventUrl,
           area: eventArea,
           evidenceEventIds: [event.eventId],
@@ -396,6 +447,62 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
           confidenceReason: label
             ? "Observed ui.submit event with identified form label."
             : "Observed ui.submit event without form label.",
+          url: eventUrl,
+          area: eventArea,
+          evidenceEventIds: [event.eventId],
+          context: {
+            pagePath: toPathname(eventUrl) || undefined,
+          },
+        })
+      );
+      continue;
+    }
+
+    if (event.type === "ui.copy") {
+      const copiedText = normalizeText(event.details.copiedText);
+      const description = copiedText
+        ? `Copied "${copiedText}" in ${eventArea}`
+        : `Copied text in ${eventArea}`;
+      actions.push(
+        createAction({
+          index: actionIndex++,
+          kind: "copy",
+          startMs: event.elapsedMs,
+          endMs: event.elapsedMs,
+          tabId: event.tabId,
+          description,
+          confidence: copiedText ? 0.95 : 0.8,
+          confidenceReason: copiedText
+            ? "Clipboard copy event with captured text content."
+            : "Clipboard copy event without text content.",
+          url: eventUrl,
+          area: eventArea,
+          evidenceEventIds: [event.eventId],
+          context: {
+            pagePath: toPathname(eventUrl) || undefined,
+          },
+        })
+      );
+      continue;
+    }
+
+    if (event.type === "ui.paste") {
+      const pastedText = normalizeText(event.details.pastedText);
+      const description = pastedText
+        ? `Pasted "${pastedText}" in ${eventArea}`
+        : `Pasted text in ${eventArea}`;
+      actions.push(
+        createAction({
+          index: actionIndex++,
+          kind: "paste",
+          startMs: event.elapsedMs,
+          endMs: event.elapsedMs,
+          tabId: event.tabId,
+          description,
+          confidence: pastedText ? 0.95 : 0.8,
+          confidenceReason: pastedText
+            ? "Clipboard paste event with captured text content."
+            : "Clipboard paste event without text content.",
           url: eventUrl,
           area: eventArea,
           evidenceEventIds: [event.eventId],
