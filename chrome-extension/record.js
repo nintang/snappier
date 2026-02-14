@@ -58,9 +58,8 @@ async function startRecording() {
   try {
     activeStream = await navigator.mediaDevices.getDisplayMedia({
       video: {
-        frameRate: 30,
-        width: { ideal: 1920 },
-        height: { ideal: 1080 },
+        frameRate: { ideal: 30, max: 30 },
+        resizeMode: "none",
       },
       audio: true,
     });
@@ -72,6 +71,9 @@ async function startRecording() {
 
   recordedChunks = [];
   startedAt = new Date().toISOString();
+
+  const [videoTrack] = activeStream.getVideoTracks();
+  const { width, height } = videoTrack?.getSettings() ?? {};
 
   const mimeType = getBestMimeType();
   mediaRecorder = new MediaRecorder(activeStream, { mimeType });
@@ -100,7 +102,11 @@ async function startRecording() {
 
   mediaRecorder.start(1000);
   setRecordingUI(true);
-  setStatus("Recording... You can switch tabs and come back here to stop.");
+  if (typeof width === "number" && typeof height === "number") {
+    setStatus(`Recording at ${width}x${height}. You can switch tabs and come back here to stop.`);
+  } else {
+    setStatus("Recording... You can switch tabs and come back here to stop.");
+  }
 }
 
 async function stopRecording() {
