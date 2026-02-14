@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Process Runner Demo",
+  "version": "0.1.0",
+  "description": "Opens a record page, runs a process, then opens Next.js result page",
+  "permissions": ["tabs"],
+  "host_permissions": ["http://localhost:3000/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Start Process"
+  }
+}
