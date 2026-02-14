@@ -1,5 +1,219 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+import { deriveSemanticActions } from "@/lib/trace-semantics";
+
+export type TracePrimitive = string | number | boolean | null;
+
+export type TraceArea =
+  | "header"
+  | "sidebar"
+  | "navigation"
+  | "main"
+  | "footer"
+  | "form"
+  | "content"
+  | "unknown";
+
+export type KeyClass = "char" | "control" | "nav" | "unknown";
+
+export type TraceEventType =
+  | "ui.click"
+  | "ui.keydown"
+  | "ui.input"
+  | "ui.change"
+  | "ui.submit"
+  | "page.navigation"
+  | "page.visibility"
+  | "page.dom_summary"
+  | "tab.activated"
+  | "tab.updated"
+  | "ui.unknown";
+
+export type TraceEventBase = {
+  eventId: string;
+  sessionId: string;
+  type: TraceEventType;
+  timestamp: string;
+  elapsedMs: number;
+  tabId: number;
+  url: string | null;
+  pageTitle: string | null;
+  area: TraceArea;
+  target: string | null;
+  selector: string | null;
+  label: string | null;
+  details: Record<string, TracePrimitive>;
+};
+
+type TraceEventCommon = Omit<TraceEventBase, "type" | "details">;
+
+export type UiClickEvent = TraceEventCommon & {
+  type: "ui.click";
+  details: {
+    button: number | null;
+    x: number | null;
+    y: number | null;
+    role: string | null;
+    isButton: boolean;
+    isLink: boolean;
+  };
+};
+
+export type UiKeyEvent = TraceEventCommon & {
+  type: "ui.keydown";
+  details: {
+    code: string | null;
+    keyClass: KeyClass;
+    ctrlKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    metaKey: boolean;
+    sensitive: boolean;
+  };
+};
+
+export type UiInputEvent = TraceEventCommon & {
+  type: "ui.input";
+  details: {
+    inputType: string | null;
+    valueLength: number | null;
+    sensitive: boolean;
+  };
+};
+
+export type UiChangeEvent = TraceEventCommon & {
+  type: "ui.change";
+  details: {
+    valueLength: number | null;
+    sensitive: boolean;
+  };
+};
+
+export type UiSubmitEvent = TraceEventCommon & {
+  type: "ui.submit";
+  details: {
+    method: string | null;
+  };
+};
+
+export type PageNavigationEvent = TraceEventCommon & {
+  type: "page.navigation";
+  details: {
+    fromUrl: string | null;
+    toUrl: string | null;
+    trigger: "history" | "hashchange" | "load" | "tab-update";
+  };
+};
+
+export type PageVisibilityEvent = TraceEventCommon & {
+  type: "page.visibility";
+  details: {
+    visibility: "visible" | "hidden";
+  };
+};
+
+export type PageDomSummaryEvent = TraceEventCommon & {
+  type: "page.dom_summary";
+  details: {
+    interactiveCount: number;
+    formCount: number;
+    headingCount: number;
+    buttonCount: number;
+    linkCount: number;
+    domSignature: string;
+  };
+};
+
+export type TabActivatedEvent = TraceEventCommon & {
+  type: "tab.activated";
+  details: {
+    windowId: number | null;
+    previousTabId: number | null;
+  };
+};
+
+export type TabUpdatedEvent = TraceEventCommon & {
+  type: "tab.updated";
+  details: {
+    status: string | null;
+    changedUrl: string | null;
+  };
+};
+
+export type UnknownTraceEvent = TraceEventCommon & {
+  type: "ui.unknown";
+  details: Record<string, TracePrimitive>;
+};
+
+export type TraceEvent =
+  | UiClickEvent
+  | UiKeyEvent
+  | UiInputEvent
+  | UiChangeEvent
+  | UiSubmitEvent
+  | PageNavigationEvent
+  | PageVisibilityEvent
+  | PageDomSummaryEvent
+  | TabActivatedEvent
+  | TabUpdatedEvent
+  | UnknownTraceEvent;
+
+export type SemanticActionKind =
+  | "navigate"
+  | "click_button"
+  | "click_link"
+  | "form_edit"
+  | "form_submit"
+  | "search"
+  | "open_menu"
+  | "unknown";
+
+export type SemanticAction = {
+  actionId: string;
+  startMs: number;
+  endMs: number;
+  tabId: number;
+  kind: SemanticActionKind;
+  description: string;
+  confidence: number;
+  url: string | null;
+  area: string;
+  evidenceEventIds: string[];
+};
+
+export type SessionTraceStats = {
+  tabCount: number;
+  eventCount: number;
+  navigationCount: number;
+  keyboardCount: number;
+  domSummaryCount: number;
+};
+
+export type SessionTraceV2 = {
+  version: "2.0";
+  sessionId: string;
+  startedAt: string;
+  completedAt: string;
+  rawEvents: TraceEvent[];
+  semanticActions: SemanticAction[];
+  stats: SessionTraceStats;
+};
+
+export type ProcessActivity = {
+  type: string;
+  action: string;
+  timestamp: string;
+  elapsedMs: number | null;
+  area: string;
+  target: string;
+  label: string | null;
+  selector: string | null;
+  url: string | null;
+  pageTitle: string | null;
+  details: Record<string, TracePrimitive>;
+};
 
 export type ProcessPayload = {
   sourceTabId: number | null;
@@ -10,10 +224,17 @@ export type ProcessPayload = {
     mimeType: string;
     base64: string;
   } | null;
+  activities: ProcessActivity[];
+  trace: SessionTraceV2 | null;
 };
 
 const STORE_DIR = path.join(process.cwd(), ".process-store");
 const PROCESS_FILE_SUFFIX = ".json";
+const MAX_ACTIVITY_COUNT = 5000;
+const MAX_RAW_EVENTS = 15000;
+const MAX_SEMANTIC_ACTIONS = 2000;
+const MAX_TEXT_LENGTH = 240;
+const MAX_DETAILS_PER_ACTIVITY = 20;
 
 function getProcessFilePath(id: string) {
   return path.join(STORE_DIR, `${id}${PROCESS_FILE_SUFFIX}`);
@@ -29,11 +250,569 @@ export async function saveProcessResult(id: string, payload: ProcessPayload) {
   await writeFile(filePath, JSON.stringify(payload), "utf8");
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function normalizeText(value: unknown, fallback = "", maxLength = MAX_TEXT_LENGTH) {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  return trimmed.slice(0, maxLength);
+}
+
+function normalizeNullableText(value: unknown, maxLength = MAX_TEXT_LENGTH) {
+  const text = normalizeText(value, "", maxLength);
+  return text ? text : null;
+}
+
+function normalizeFiniteNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function normalizeInteger(value: unknown, fallback = 0) {
+  const n = normalizeFiniteNumber(value);
+  return n === null ? fallback : Math.trunc(n);
+}
+
+function normalizeIsoTimestamp(value: unknown, fallback: string) {
+  const text = normalizeText(value, "");
+  if (!text) return fallback;
+  const parsed = Date.parse(text);
+  if (!Number.isFinite(parsed)) return fallback;
+  return new Date(parsed).toISOString();
+}
+
+function normalizeTabId(value: unknown, fallback: number) {
+  const n = normalizeFiniteNumber(value);
+  if (n === null) return fallback;
+  return Math.trunc(n);
+}
+
+function normalizeArea(value: unknown): TraceArea {
+  const area = normalizeText(value, "unknown").toLowerCase();
+  if (
+    area === "header" ||
+    area === "sidebar" ||
+    area === "navigation" ||
+    area === "main" ||
+    area === "footer" ||
+    area === "form" ||
+    area === "content"
+  ) {
+    return area;
+  }
+  return "unknown";
+}
+
+function normalizeTracePrimitive(value: unknown): TracePrimitive {
+  if (typeof value === "string") return value.slice(0, MAX_TEXT_LENGTH);
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "boolean" || value === null) return value;
+  return null;
+}
+
+function normalizeDetails(details: unknown, maxEntries = MAX_DETAILS_PER_ACTIVITY) {
+  if (!isRecord(details)) return {};
+
+  const normalized: Record<string, TracePrimitive> = {};
+  for (const [key, value] of Object.entries(details)) {
+    if (Object.keys(normalized).length >= maxEntries) break;
+    normalized[key] = normalizeTracePrimitive(value);
+  }
+
+  return normalized;
+}
+
+function normalizeActivityAction(type: string, details: Record<string, TracePrimitive>) {
+  if (type === "ui.click") {
+    if (details.isButton) return "click button";
+    if (details.isLink) return "click link";
+    return "click";
+  }
+  if (type === "ui.keydown") return "keyboard input";
+  if (type === "ui.input") return "text input";
+  if (type === "ui.change") return "field change";
+  if (type === "ui.submit") return "submit form";
+  if (type === "page.navigation") return "page navigation";
+  if (type === "page.visibility") return "page visibility";
+  if (type === "page.dom_summary") return "page dom summary";
+  if (type === "tab.activated") return "tab activated";
+  if (type === "tab.updated") return "tab updated";
+  return "activity";
+}
+
+export function normalizeActivities(input: unknown): ProcessActivity[] {
+  if (!Array.isArray(input)) return [];
+
+  const normalized: ProcessActivity[] = [];
+
+  for (const entry of input) {
+    if (normalized.length >= MAX_ACTIVITY_COUNT) break;
+    if (!isRecord(entry)) continue;
+
+    normalized.push({
+      type: normalizeText(entry.type, "unknown"),
+      action: normalizeText(entry.action, "unknown"),
+      timestamp: normalizeIsoTimestamp(entry.timestamp, new Date(0).toISOString()),
+      elapsedMs: normalizeFiniteNumber(entry.elapsedMs),
+      area: normalizeText(entry.area, "unknown"),
+      target: normalizeText(entry.target, "unknown"),
+      label: normalizeNullableText(entry.label),
+      selector: normalizeNullableText(entry.selector),
+      url: normalizeNullableText(entry.url),
+      pageTitle: normalizeNullableText(entry.pageTitle),
+      details: normalizeDetails(entry.details),
+    });
+  }
+
+  return normalized;
+}
+
+function normalizeTraceType(value: unknown): TraceEventType {
+  const raw = normalizeText(value, "ui.unknown").toLowerCase();
+
+  if (
+    raw === "ui.click" ||
+    raw === "ui.keydown" ||
+    raw === "ui.input" ||
+    raw === "ui.change" ||
+    raw === "ui.submit" ||
+    raw === "page.navigation" ||
+    raw === "page.visibility" ||
+    raw === "page.dom_summary" ||
+    raw === "tab.activated" ||
+    raw === "tab.updated"
+  ) {
+    return raw;
+  }
+
+  if (raw === "click") return "ui.click";
+  if (raw === "keydown") return "ui.keydown";
+  if (raw === "input") return "ui.input";
+  if (raw === "change") return "ui.change";
+  if (raw === "submit") return "ui.submit";
+
+  return "ui.unknown";
+}
+
+function normalizeKeyClass(value: unknown): KeyClass {
+  const text = normalizeText(value, "unknown").toLowerCase();
+  if (text === "char" || text === "control" || text === "nav") return text;
+  return "unknown";
+}
+
+function normalizeBoolean(value: unknown, fallback = false) {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
+  const input = normalizeDetails(details, 30);
+
+  if (type === "ui.click") {
+    return {
+      button: normalizeFiniteNumber(input.button),
+      x: normalizeFiniteNumber(input.x),
+      y: normalizeFiniteNumber(input.y),
+      role: normalizeNullableText(input.role),
+      isButton: normalizeBoolean(input.isButton),
+      isLink: normalizeBoolean(input.isLink),
+    };
+  }
+
+  if (type === "ui.keydown") {
+    return {
+      code: normalizeNullableText(input.code),
+      keyClass: normalizeKeyClass(input.keyClass),
+      ctrlKey: normalizeBoolean(input.ctrlKey),
+      altKey: normalizeBoolean(input.altKey),
+      shiftKey: normalizeBoolean(input.shiftKey),
+      metaKey: normalizeBoolean(input.metaKey),
+      sensitive: normalizeBoolean(input.sensitive),
+    };
+  }
+
+  if (type === "ui.input") {
+    return {
+      inputType: normalizeNullableText(input.inputType),
+      valueLength: normalizeFiniteNumber(input.valueLength),
+      sensitive: normalizeBoolean(input.sensitive),
+    };
+  }
+
+  if (type === "ui.change") {
+    return {
+      valueLength: normalizeFiniteNumber(input.valueLength),
+      sensitive: normalizeBoolean(input.sensitive),
+    };
+  }
+
+  if (type === "ui.submit") {
+    return {
+      method: normalizeNullableText(input.method),
+    };
+  }
+
+  if (type === "page.navigation") {
+    const trigger = normalizeText(input.trigger, "load").toLowerCase();
+    const normalizedTrigger =
+      trigger === "history" || trigger === "hashchange" || trigger === "tab-update"
+        ? trigger
+        : "load";
+
+    return {
+      fromUrl: normalizeNullableText(input.fromUrl),
+      toUrl: normalizeNullableText(input.toUrl),
+      trigger: normalizedTrigger,
+    };
+  }
+
+  if (type === "page.visibility") {
+    return {
+      visibility: normalizeText(input.visibility, "visible").toLowerCase() === "hidden" ? "hidden" : "visible",
+    };
+  }
+
+  if (type === "page.dom_summary") {
+    return {
+      interactiveCount: Math.max(0, normalizeInteger(input.interactiveCount)),
+      formCount: Math.max(0, normalizeInteger(input.formCount)),
+      headingCount: Math.max(0, normalizeInteger(input.headingCount)),
+      buttonCount: Math.max(0, normalizeInteger(input.buttonCount)),
+      linkCount: Math.max(0, normalizeInteger(input.linkCount)),
+      domSignature: normalizeText(input.domSignature, "unknown", 120),
+    };
+  }
+
+  if (type === "tab.activated") {
+    return {
+      windowId: normalizeFiniteNumber(input.windowId),
+      previousTabId: normalizeFiniteNumber(input.previousTabId),
+    };
+  }
+
+  if (type === "tab.updated") {
+    return {
+      status: normalizeNullableText(input.status),
+      changedUrl: normalizeNullableText(input.changedUrl),
+    };
+  }
+
+  return input;
+}
+
+function normalizeTraceEvent(
+  entry: Record<string, unknown>,
+  index: number,
+  options: { sessionId: string; defaultTabId: number; startedAtMs: number; fallbackTimestamp: string }
+): TraceEvent {
+  const timestamp = normalizeIsoTimestamp(entry.timestamp, options.fallbackTimestamp);
+  const computedElapsed = Math.max(0, Date.parse(timestamp) - options.startedAtMs);
+  const elapsedMs = Math.max(0, normalizeFiniteNumber(entry.elapsedMs) ?? computedElapsed);
+  const type = normalizeTraceType(entry.type);
+
+  return {
+    eventId: normalizeText(entry.eventId, `${options.sessionId}-event-${index}`, 140),
+    sessionId: normalizeText(entry.sessionId, options.sessionId, 120),
+    type,
+    timestamp,
+    elapsedMs,
+    tabId: normalizeTabId(entry.tabId, options.defaultTabId),
+    url: normalizeNullableText(entry.url, 2000),
+    pageTitle: normalizeNullableText(entry.pageTitle, 280),
+    area: normalizeArea(entry.area),
+    target: normalizeNullableText(entry.target, 500),
+    selector: normalizeNullableText(entry.selector, 500),
+    label: normalizeNullableText(entry.label, 280),
+    details: normalizeTraceEventDetails(type, entry.details),
+  };
+}
+
+export function normalizeRawEvents(
+  input: unknown,
+  options?: {
+    sessionId?: string;
+    defaultTabId?: number;
+    startedAt?: string;
+  }
+): TraceEvent[] {
+  if (!Array.isArray(input)) return [];
+
+  const startedAt = normalizeIsoTimestamp(options?.startedAt, new Date().toISOString());
+  const startedAtMs = Date.parse(startedAt);
+  const sessionId = normalizeText(options?.sessionId, `session-${randomUUID()}`, 120);
+  const defaultTabId = options?.defaultTabId ?? -1;
+
+  const normalized: TraceEvent[] = [];
+  for (const entry of input) {
+    if (normalized.length >= MAX_RAW_EVENTS) break;
+    if (!isRecord(entry)) continue;
+
+    normalized.push(
+      normalizeTraceEvent(entry, normalized.length, {
+        sessionId,
+        defaultTabId,
+        startedAtMs,
+        fallbackTimestamp: startedAt,
+      })
+    );
+  }
+
+  return normalized;
+}
+
+function normalizeSemanticKind(value: unknown): SemanticActionKind {
+  const kind = normalizeText(value, "unknown").toLowerCase();
+  if (
+    kind === "navigate" ||
+    kind === "click_button" ||
+    kind === "click_link" ||
+    kind === "form_edit" ||
+    kind === "form_submit" ||
+    kind === "search" ||
+    kind === "open_menu"
+  ) {
+    return kind;
+  }
+  return "unknown";
+}
+
+export function normalizeSemanticActions(input: unknown): SemanticAction[] {
+  if (!Array.isArray(input)) return [];
+
+  const normalized: SemanticAction[] = [];
+
+  for (const entry of input) {
+    if (normalized.length >= MAX_SEMANTIC_ACTIONS) break;
+    if (!isRecord(entry)) continue;
+
+    const startMs = Math.max(0, normalizeFiniteNumber(entry.startMs) ?? 0);
+    const endMs = Math.max(startMs, normalizeFiniteNumber(entry.endMs) ?? startMs);
+    const evidence = Array.isArray(entry.evidenceEventIds)
+      ? entry.evidenceEventIds
+          .map((id) => normalizeText(id, "", 140))
+          .filter(Boolean)
+          .slice(0, 32)
+      : [];
+
+    normalized.push({
+      actionId: normalizeText(entry.actionId, `action-${normalized.length}`, 140),
+      startMs,
+      endMs,
+      tabId: normalizeTabId(entry.tabId, -1),
+      kind: normalizeSemanticKind(entry.kind),
+      description: normalizeText(entry.description, "Unknown action", 320),
+      confidence: Math.min(1, Math.max(0, normalizeFiniteNumber(entry.confidence) ?? 0.5)),
+      url: normalizeNullableText(entry.url, 2000),
+      area: normalizeText(entry.area, "unknown", 120),
+      evidenceEventIds: evidence,
+    });
+  }
+
+  return normalized;
+}
+
+export function buildTraceStats(rawEvents: TraceEvent[]): SessionTraceStats {
+  const uniqueTabs = new Set<number>();
+  let navigationCount = 0;
+  let keyboardCount = 0;
+  let domSummaryCount = 0;
+
+  for (const event of rawEvents) {
+    uniqueTabs.add(event.tabId);
+    if (event.type === "page.navigation") navigationCount += 1;
+    if (event.type === "ui.keydown") keyboardCount += 1;
+    if (event.type === "page.dom_summary") domSummaryCount += 1;
+  }
+
+  return {
+    tabCount: uniqueTabs.size,
+    eventCount: rawEvents.length,
+    navigationCount,
+    keyboardCount,
+    domSummaryCount,
+  };
+}
+
+export function normalizeTraceV2(
+  input: unknown,
+  options?: {
+    startedAt?: string;
+    completedAt?: string;
+    sessionId?: string;
+    defaultTabId?: number;
+  }
+): SessionTraceV2 | null {
+  if (!isRecord(input)) return null;
+
+  const startedAt = normalizeIsoTimestamp(input.startedAt, options?.startedAt ?? new Date().toISOString());
+  const completedAt = normalizeIsoTimestamp(input.completedAt, options?.completedAt ?? startedAt);
+  const sessionId = normalizeText(
+    input.sessionId,
+    normalizeText(options?.sessionId, `session-${randomUUID()}`, 120),
+    120
+  );
+
+  const rawEvents = normalizeRawEvents(input.rawEvents, {
+    sessionId,
+    defaultTabId: options?.defaultTabId ?? -1,
+    startedAt,
+  });
+
+  let semanticActions = normalizeSemanticActions(input.semanticActions);
+  if (semanticActions.length === 0 && rawEvents.length > 0) {
+    semanticActions = deriveSemanticActions(rawEvents).slice(0, MAX_SEMANTIC_ACTIONS);
+  }
+
+  return {
+    version: "2.0",
+    sessionId,
+    startedAt,
+    completedAt,
+    rawEvents,
+    semanticActions,
+    stats: buildTraceStats(rawEvents),
+  };
+}
+
+export function activitiesFromRawEvents(rawEvents: TraceEvent[]): ProcessActivity[] {
+  const activities: ProcessActivity[] = [];
+
+  for (const event of rawEvents) {
+    if (activities.length >= MAX_ACTIVITY_COUNT) break;
+
+    activities.push({
+      type: event.type,
+      action: normalizeActivityAction(event.type, event.details),
+      timestamp: event.timestamp,
+      elapsedMs: event.elapsedMs,
+      area: event.area,
+      target: event.target || "unknown",
+      label: event.label,
+      selector: event.selector,
+      url: event.url,
+      pageTitle: event.pageTitle,
+      details: normalizeDetails(event.details),
+    });
+  }
+
+  return activities;
+}
+
+function mapLegacyActivityType(type: string): TraceEventType {
+  const normalized = type.toLowerCase();
+  if (normalized === "click") return "ui.click";
+  if (normalized === "keydown") return "ui.keydown";
+  if (normalized === "input") return "ui.input";
+  if (normalized === "change") return "ui.change";
+  if (normalized === "submit") return "ui.submit";
+  if (normalized === "page.navigation") return "page.navigation";
+  return "ui.unknown";
+}
+
+export function buildTraceFromLegacyActivities(
+  activities: ProcessActivity[],
+  options: {
+    startedAt: string;
+    completedAt: string;
+    sessionId?: string;
+    defaultTabId?: number;
+  }
+): SessionTraceV2 | null {
+  if (!Array.isArray(activities) || activities.length === 0) return null;
+
+  const startedAt = normalizeIsoTimestamp(options.startedAt, new Date().toISOString());
+  const completedAt = normalizeIsoTimestamp(options.completedAt, startedAt);
+  const sessionId = normalizeText(options.sessionId, `legacy-${randomUUID()}`, 120);
+
+  const rawSeed = activities.slice(0, MAX_RAW_EVENTS).map((activity, index) => ({
+    eventId: `${sessionId}-legacy-${index}`,
+    sessionId,
+    type: mapLegacyActivityType(activity.type),
+    timestamp: activity.timestamp,
+    elapsedMs: activity.elapsedMs,
+    tabId: options.defaultTabId ?? -1,
+    url: activity.url,
+    pageTitle: activity.pageTitle,
+    area: activity.area,
+    target: activity.target,
+    selector: activity.selector,
+    label: activity.label,
+    details: activity.details,
+  }));
+
+  const rawEvents = normalizeRawEvents(rawSeed, {
+    sessionId,
+    defaultTabId: options.defaultTabId ?? -1,
+    startedAt,
+  });
+
+  const semanticActions = deriveSemanticActions(rawEvents).slice(0, MAX_SEMANTIC_ACTIONS);
+
+  return {
+    version: "2.0",
+    sessionId,
+    startedAt,
+    completedAt,
+    rawEvents,
+    semanticActions,
+    stats: buildTraceStats(rawEvents),
+  };
+}
+
+function normalizeVideo(video: unknown): ProcessPayload["video"] {
+  if (!isRecord(video)) return null;
+  const mimeType = normalizeText(video.mimeType, "");
+  const base64 = typeof video.base64 === "string" ? video.base64.trim() : "";
+  if (!mimeType || !base64) return null;
+  return { mimeType, base64 };
+}
+
 export async function getProcessResult(id: string) {
   const filePath = getProcessFilePath(id);
   try {
     const content = await readFile(filePath, "utf8");
-    return JSON.parse(content) as ProcessPayload;
+    const parsed = JSON.parse(content) as Partial<ProcessPayload>;
+
+    const sourceTabIdRaw = normalizeFiniteNumber(parsed.sourceTabId);
+    const sourceTabId = sourceTabIdRaw === null ? null : Math.trunc(sourceTabIdRaw);
+
+    const startedAtInput = normalizeIsoTimestamp(parsed.startedAt, new Date(0).toISOString());
+    const completedAtInput = normalizeIsoTimestamp(parsed.completedAt, startedAtInput);
+    const note = normalizeText(parsed.note, "");
+    const video = normalizeVideo(parsed.video);
+
+    let activities = normalizeActivities(parsed.activities);
+    let trace = normalizeTraceV2(parsed.trace, {
+      startedAt: startedAtInput,
+      completedAt: completedAtInput,
+      defaultTabId: sourceTabId ?? -1,
+    });
+
+    if (!trace && activities.length > 0) {
+      trace = buildTraceFromLegacyActivities(activities, {
+        startedAt: startedAtInput,
+        completedAt: completedAtInput,
+        defaultTabId: sourceTabId ?? -1,
+      });
+    }
+
+    if (trace && activities.length === 0) {
+      activities = activitiesFromRawEvents(trace.rawEvents);
+    }
+
+    const startedAt = trace?.startedAt ?? startedAtInput;
+    const completedAt = trace?.completedAt ?? completedAtInput;
+
+    return {
+      sourceTabId,
+      startedAt,
+      completedAt,
+      note,
+      video,
+      activities,
+      trace: trace ?? null,
+    } satisfies ProcessPayload;
   } catch {
     return null;
   }

@@ -1,0 +1,74 @@
+import { getProcessResult, type TraceEvent } from "@/lib/process-store";
+import { NextResponse } from "next/server";
+
+type Params = {
+  params: Promise<{ id: string }>;
+};
+
+function buildCompactSample(rawEvents: TraceEvent[], maxSize = 500) {
+  if (rawEvents.length <= maxSize) return rawEvents;
+
+  const sampled: TraceEvent[] = [];
+  const step = rawEvents.length / maxSize;
+  for (let i = 0; i < maxSize; i += 1) {
+    const index = Math.min(rawEvents.length - 1, Math.floor(i * step));
+    sampled.push(rawEvents[index]);
+  }
+  return sampled;
+}
+
+function collectPagesVisited(rawEvents: TraceEvent[]) {
+  const pages = new Set<string>();
+
+  for (const event of rawEvents) {
+    if (event.type === "page.navigation" && typeof event.details.toUrl === "string" && event.details.toUrl) {
+      pages.add(event.details.toUrl);
+      continue;
+    }
+    if (event.url) {
+      pages.add(event.url);
+    }
+  }
+
+  return Array.from(pages);
+}
+
+export async function GET(_: Request, context: Params) {
+  const { id } = await context.params;
+  const payload = await getProcessResult(id);
+
+  if (!payload) {
+    return NextResponse.json({ error: "Process not found" }, { status: 404 });
+  }
+
+  if (!payload.trace) {
+    return NextResponse.json(
+      {
+        processId: id,
+        summary: {
+          startedAt: payload.startedAt,
+          completedAt: payload.completedAt,
+          totalActions: 0,
+          pagesVisited: [],
+        },
+        semanticActions: [],
+        compactRawSample: [],
+      },
+      { status: 200 }
+    );
+  }
+
+  const rawEvents = payload.trace.rawEvents;
+
+  return NextResponse.json({
+    processId: id,
+    summary: {
+      startedAt: payload.trace.startedAt,
+      completedAt: payload.trace.completedAt,
+      totalActions: payload.trace.semanticActions.length,
+      pagesVisited: collectPagesVisited(rawEvents),
+    },
+    semanticActions: payload.trace.semanticActions,
+    compactRawSample: buildCompactSample(rawEvents, 500),
+  });
+}

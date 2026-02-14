@@ -1,6 +1,20 @@
-import { saveProcessResult } from "@/lib/process-store";
+import {
+  activitiesFromRawEvents,
+  buildTraceFromLegacyActivities,
+  normalizeActivities,
+  normalizeTraceV2,
+  saveProcessResult,
+} from "@/lib/process-store";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
+
+function parseJsonValue(input: string): unknown {
+  try {
+    return JSON.parse(input);
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(request: Request) {
   const formData = await request.formData();
@@ -9,6 +23,8 @@ export async function POST(request: Request) {
   const completedAt = String(formData.get("completedAt") || "");
   const note = String(formData.get("note") || "Browser recording completed from extension");
   const sourceTabRaw = String(formData.get("sourceTabId") || "");
+  const rawActivities = formData.get("activities");
+  const rawTrace = formData.get("trace");
 
   if (!(videoFile instanceof File) || !startedAt || !completedAt) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
@@ -16,6 +32,32 @@ export async function POST(request: Request) {
 
   const sourceTabNumeric = Number(sourceTabRaw);
   const sourceTabId = Number.isFinite(sourceTabNumeric) ? sourceTabNumeric : null;
+
+  let activities =
+    typeof rawActivities === "string" && rawActivities.trim()
+      ? normalizeActivities(parseJsonValue(rawActivities))
+      : [];
+
+  let trace =
+    typeof rawTrace === "string" && rawTrace.trim()
+      ? normalizeTraceV2(parseJsonValue(rawTrace), {
+          startedAt,
+          completedAt,
+          defaultTabId: sourceTabId ?? -1,
+        })
+      : null;
+
+  if (!trace && activities.length > 0) {
+    trace = buildTraceFromLegacyActivities(activities, {
+      startedAt,
+      completedAt,
+      defaultTabId: sourceTabId ?? -1,
+    });
+  }
+
+  if (trace && activities.length === 0) {
+    activities = activitiesFromRawEvents(trace.rawEvents);
+  }
 
   const videoBytes = await videoFile.arrayBuffer();
   const base64 = Buffer.from(videoBytes).toString("base64");
@@ -30,6 +72,8 @@ export async function POST(request: Request) {
       mimeType: videoFile.type || "video/webm",
       base64,
     },
+    activities,
+    trace,
   });
 
   return NextResponse.json({ processId });

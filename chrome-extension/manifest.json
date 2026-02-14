@@ -3,8 +3,8 @@
   "name": "Process Runner Demo",
   "version": "0.1.0",
   "description": "Opens a record page, runs a process, then opens Next.js result page",
-  "permissions": ["tabs"],
-  "host_permissions": ["http://localhost:3000/*"],
+  "permissions": ["tabs", "activeTab", "scripting"],
+  "host_permissions": ["http://localhost:3000/*", "http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"
   },
