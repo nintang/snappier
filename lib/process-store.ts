@@ -17,6 +17,7 @@ export type TraceArea =
   | "unknown";
 
 export type KeyClass = "char" | "control" | "nav" | "unknown";
+export type EventAreaSource = "target" | "last_interaction" | "fallback";
 
 export type TraceEventType =
   | "ui.click"
@@ -58,6 +59,16 @@ export type UiClickEvent = TraceEventCommon & {
     role: string | null;
     isButton: boolean;
     isLink: boolean;
+    tagName?: string | null;
+    inputType?: string | null;
+    testId?: string | null;
+    nameAttr?: string | null;
+    hasAriaLabel?: boolean;
+    hrefPath?: string | null;
+    textSnippet?: string | null;
+    isContentEditable?: boolean;
+    targetFingerprint?: string | null;
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -71,6 +82,7 @@ export type UiKeyEvent = TraceEventCommon & {
     shiftKey: boolean;
     metaKey: boolean;
     sensitive: boolean;
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -80,6 +92,7 @@ export type UiInputEvent = TraceEventCommon & {
     inputType: string | null;
     valueLength: number | null;
     sensitive: boolean;
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -88,6 +101,7 @@ export type UiChangeEvent = TraceEventCommon & {
   details: {
     valueLength: number | null;
     sensitive: boolean;
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -95,6 +109,7 @@ export type UiSubmitEvent = TraceEventCommon & {
   type: "ui.submit";
   details: {
     method: string | null;
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -104,6 +119,7 @@ export type PageNavigationEvent = TraceEventCommon & {
     fromUrl: string | null;
     toUrl: string | null;
     trigger: "history" | "hashchange" | "load" | "tab-update";
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -111,6 +127,7 @@ export type PageVisibilityEvent = TraceEventCommon & {
   type: "page.visibility";
   details: {
     visibility: "visible" | "hidden";
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -123,6 +140,8 @@ export type PageDomSummaryEvent = TraceEventCommon & {
     buttonCount: number;
     linkCount: number;
     domSignature: string;
+    changeReason?: "signature_change" | "interactive_delta" | "heartbeat" | "post_interaction" | null;
+    areaSource?: EventAreaSource;
   };
 };
 
@@ -131,6 +150,8 @@ export type TabActivatedEvent = TraceEventCommon & {
   details: {
     windowId: number | null;
     previousTabId: number | null;
+    source?: string | null;
+    contextConfidence?: number | null;
   };
 };
 
@@ -139,6 +160,8 @@ export type TabUpdatedEvent = TraceEventCommon & {
   details: {
     status: string | null;
     changedUrl: string | null;
+    source?: string | null;
+    contextConfidence?: number | null;
   };
 };
 
@@ -168,6 +191,7 @@ export type SemanticActionKind =
   | "form_submit"
   | "search"
   | "open_menu"
+  | "switch_tab"
   | "unknown";
 
 export type SemanticAction = {
@@ -181,6 +205,11 @@ export type SemanticAction = {
   url: string | null;
   area: string;
   evidenceEventIds: string[];
+  confidenceReason?: string;
+  context?: {
+    targetFingerprint?: string;
+    pagePath?: string;
+  };
 };
 
 export type SessionTraceStats = {
@@ -406,8 +435,17 @@ function normalizeBoolean(value: unknown, fallback = false) {
   return typeof value === "boolean" ? value : fallback;
 }
 
+function normalizeAreaSource(value: unknown): EventAreaSource | undefined {
+  const source = normalizeText(value, "").toLowerCase();
+  if (source === "target" || source === "last_interaction" || source === "fallback") {
+    return source;
+  }
+  return undefined;
+}
+
 function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
   const input = normalizeDetails(details, 30);
+  const areaSource = normalizeAreaSource(input.areaSource);
 
   if (type === "ui.click") {
     return {
@@ -417,6 +455,16 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
       role: normalizeNullableText(input.role),
       isButton: normalizeBoolean(input.isButton),
       isLink: normalizeBoolean(input.isLink),
+      tagName: normalizeNullableText(input.tagName),
+      inputType: normalizeNullableText(input.inputType),
+      testId: normalizeNullableText(input.testId),
+      nameAttr: normalizeNullableText(input.nameAttr),
+      hasAriaLabel: normalizeBoolean(input.hasAriaLabel),
+      hrefPath: normalizeNullableText(input.hrefPath, 500),
+      textSnippet: normalizeNullableText(input.textSnippet, 240),
+      isContentEditable: normalizeBoolean(input.isContentEditable),
+      targetFingerprint: normalizeNullableText(input.targetFingerprint, 120),
+      areaSource,
     };
   }
 
@@ -429,6 +477,7 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
       shiftKey: normalizeBoolean(input.shiftKey),
       metaKey: normalizeBoolean(input.metaKey),
       sensitive: normalizeBoolean(input.sensitive),
+      areaSource,
     };
   }
 
@@ -437,6 +486,7 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
       inputType: normalizeNullableText(input.inputType),
       valueLength: normalizeFiniteNumber(input.valueLength),
       sensitive: normalizeBoolean(input.sensitive),
+      areaSource,
     };
   }
 
@@ -444,12 +494,14 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
     return {
       valueLength: normalizeFiniteNumber(input.valueLength),
       sensitive: normalizeBoolean(input.sensitive),
+      areaSource,
     };
   }
 
   if (type === "ui.submit") {
     return {
       method: normalizeNullableText(input.method),
+      areaSource,
     };
   }
 
@@ -464,16 +516,27 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
       fromUrl: normalizeNullableText(input.fromUrl),
       toUrl: normalizeNullableText(input.toUrl),
       trigger: normalizedTrigger,
+      areaSource,
     };
   }
 
   if (type === "page.visibility") {
     return {
       visibility: normalizeText(input.visibility, "visible").toLowerCase() === "hidden" ? "hidden" : "visible",
+      areaSource,
     };
   }
 
   if (type === "page.dom_summary") {
+    const changeReasonRaw = normalizeText(input.changeReason, "").toLowerCase();
+    const changeReason =
+      changeReasonRaw === "signature_change" ||
+      changeReasonRaw === "interactive_delta" ||
+      changeReasonRaw === "heartbeat" ||
+      changeReasonRaw === "post_interaction"
+        ? changeReasonRaw
+        : null;
+
     return {
       interactiveCount: Math.max(0, normalizeInteger(input.interactiveCount)),
       formCount: Math.max(0, normalizeInteger(input.formCount)),
@@ -481,6 +544,8 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
       buttonCount: Math.max(0, normalizeInteger(input.buttonCount)),
       linkCount: Math.max(0, normalizeInteger(input.linkCount)),
       domSignature: normalizeText(input.domSignature, "unknown", 120),
+      changeReason,
+      areaSource,
     };
   }
 
@@ -488,6 +553,8 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
     return {
       windowId: normalizeFiniteNumber(input.windowId),
       previousTabId: normalizeFiniteNumber(input.previousTabId),
+      source: normalizeNullableText(input.source),
+      contextConfidence: normalizeFiniteNumber(input.contextConfidence),
     };
   }
 
@@ -495,6 +562,8 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
     return {
       status: normalizeNullableText(input.status),
       changedUrl: normalizeNullableText(input.changedUrl),
+      source: normalizeNullableText(input.source),
+      contextConfidence: normalizeFiniteNumber(input.contextConfidence),
     };
   }
 
@@ -525,7 +594,7 @@ function normalizeTraceEvent(
     selector: normalizeNullableText(entry.selector, 500),
     label: normalizeNullableText(entry.label, 280),
     details: normalizeTraceEventDetails(type, entry.details),
-  };
+  } as TraceEvent;
 }
 
 export function normalizeRawEvents(
@@ -570,7 +639,8 @@ function normalizeSemanticKind(value: unknown): SemanticActionKind {
     kind === "form_edit" ||
     kind === "form_submit" ||
     kind === "search" ||
-    kind === "open_menu"
+    kind === "open_menu" ||
+    kind === "switch_tab"
   ) {
     return kind;
   }
@@ -606,6 +676,14 @@ export function normalizeSemanticActions(input: unknown): SemanticAction[] {
       url: normalizeNullableText(entry.url, 2000),
       area: normalizeText(entry.area, "unknown", 120),
       evidenceEventIds: evidence,
+      confidenceReason: normalizeNullableText(entry.confidenceReason, 320) ?? undefined,
+      context: isRecord(entry.context)
+        ? {
+            targetFingerprint:
+              normalizeNullableText(entry.context.targetFingerprint, 120) ?? undefined,
+            pagePath: normalizeNullableText(entry.context.pagePath, 1200) ?? undefined,
+          }
+        : undefined,
     });
   }
 

@@ -20,6 +20,9 @@ let currentCaptureSessionId = null;
 let trackedTabIds = new Set();
 let activeTabListener = null;
 let updatedTabListener = null;
+let sessionMetaEvents = [];
+let sessionMetaEventSeq = 0;
+let sessionStartedAtMs = 0;
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -69,6 +72,62 @@ function isCapturableTab(tab) {
   }
 }
 
+function createSessionId() {
+  return self.crypto?.randomUUID
+    ? self.crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function normalizePrimitive(value) {
+  if (typeof value === "string") return value.slice(0, 240);
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "boolean" || value === null) return value;
+  return null;
+}
+
+function sanitizeDetails(details) {
+  const safe = {};
+  if (!details || typeof details !== "object") return safe;
+
+  for (const [key, value] of Object.entries(details)) {
+    if (Object.keys(safe).length >= 30) break;
+    safe[key] = normalizePrimitive(value);
+  }
+
+  return safe;
+}
+
+function createMetaEvent(type, tabId, tab, details) {
+  const now = Date.now();
+  const elapsedMs = sessionStartedAtMs > 0 ? Math.max(0, now - sessionStartedAtMs) : 0;
+  const area = type === "tab.activated" || type === "tab.updated" ? "navigation" : "unknown";
+  const enrichedDetails = {
+    source: "browser_meta",
+    contextConfidence: area === "navigation" ? 0.86 : 0.5,
+    ...(details && typeof details === "object" ? details : {}),
+  };
+
+  return {
+    eventId: `${currentCaptureSessionId || "session"}:meta:${sessionMetaEventSeq++}`,
+    sessionId: currentCaptureSessionId || "session",
+    type,
+    timestamp: new Date(now).toISOString(),
+    elapsedMs,
+    tabId: Number.isFinite(tabId) ? Math.trunc(tabId) : -1,
+    url: typeof tab?.url === "string" ? tab.url : null,
+    pageTitle: typeof tab?.title === "string" && tab.title.trim() ? tab.title.slice(0, 240) : null,
+    area,
+    target: null,
+    selector: null,
+    label: null,
+    details: sanitizeDetails(enrichedDetails),
+  };
+}
+
+function appendMetaEvent(type, tabId, tab, details) {
+  sessionMetaEvents.push(createMetaEvent(type, tabId, tab, details));
+}
+
 async function ensureTabCaptureStarted(tabId, sessionStartedAt, sessionId) {
   if (!Number.isFinite(tabId) || tabId <= 0) return false;
 
@@ -85,12 +144,14 @@ async function ensureTabCaptureStarted(tabId, sessionStartedAt, sessionId) {
       type: EVENT_RECORDER_START,
       startedAt: sessionStartedAt,
       sessionId,
+      tabId,
     });
 
     if (response && response.ok) {
       trackedTabIds.add(tabId);
       return true;
     }
+
     return false;
   } catch {
     return false;
@@ -109,28 +170,55 @@ function detachActivityListeners() {
 }
 
 async function startWindowEventCapture(sessionStartedAt) {
-  currentCaptureSessionId = self.crypto?.randomUUID
-    ? self.crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  currentCaptureSessionId = createSessionId();
   trackedTabIds = new Set();
+  sessionMetaEvents = [];
+  sessionMetaEventSeq = 0;
+  sessionStartedAtMs = Number.isFinite(Date.parse(sessionStartedAt))
+    ? Date.parse(sessionStartedAt)
+    : Date.now();
 
   const tabs = await chrome.tabs.query({ currentWindow: true });
-  const startTasks = tabs
-    .filter(isCapturableTab)
-    .map((tab) => ensureTabCaptureStarted(tab.id, sessionStartedAt, currentCaptureSessionId));
+  const capturableTabs = tabs.filter(isCapturableTab);
+
+  const startTasks = capturableTabs.map((tab) =>
+    ensureTabCaptureStarted(tab.id, sessionStartedAt, currentCaptureSessionId)
+  );
 
   const startedFlags = await Promise.all(startTasks);
   const startedCount = startedFlags.filter(Boolean).length;
 
-  activeTabListener = (activeInfo) => {
-    if (!isEventCaptureRunning || !currentCaptureSessionId) return;
-    void ensureTabCaptureStarted(activeInfo.tabId, sessionStartedAt, currentCaptureSessionId);
+  activeTabListener = async (activeInfo) => {
+    if (!currentCaptureSessionId) return;
+
+    try {
+      const tab = await chrome.tabs.get(activeInfo.tabId);
+      appendMetaEvent("tab.activated", activeInfo.tabId, tab, {
+        windowId: activeInfo.windowId,
+        previousTabId: activeInfo.previousTabId,
+      });
+
+      if (isEventCaptureRunning) {
+        void ensureTabCaptureStarted(activeInfo.tabId, sessionStartedAt, currentCaptureSessionId);
+      }
+    } catch {
+      // ignore tab read failures
+    }
   };
+
   updatedTabListener = (tabId, changeInfo, tab) => {
-    if (!isEventCaptureRunning || !currentCaptureSessionId) return;
+    if (!currentCaptureSessionId) return;
     if (changeInfo.status !== "complete") return;
     if (!isCapturableTab(tab)) return;
-    void ensureTabCaptureStarted(tabId, sessionStartedAt, currentCaptureSessionId);
+
+    appendMetaEvent("tab.updated", tabId, tab, {
+      status: changeInfo.status || null,
+      changedUrl: typeof changeInfo.url === "string" ? changeInfo.url : null,
+    });
+
+    if (isEventCaptureRunning) {
+      void ensureTabCaptureStarted(tabId, sessionStartedAt, currentCaptureSessionId);
+    }
   };
 
   chrome.tabs.onActivated.addListener(activeTabListener);
@@ -141,6 +229,8 @@ async function startWindowEventCapture(sessionStartedAt) {
     return {
       ok: false,
       warning: "No capturable browser tabs were available for activity tracking.",
+      tabsTracked: 0,
+      sessionId: currentCaptureSessionId,
     };
   }
 
@@ -148,15 +238,17 @@ async function startWindowEventCapture(sessionStartedAt) {
     ok: true,
     warning: null,
     tabsTracked: startedCount,
+    sessionId: currentCaptureSessionId,
   };
 }
 
 async function stopWindowEventCapture() {
-  if (!isEventCaptureRunning || !currentCaptureSessionId) {
+  const sessionId = currentCaptureSessionId;
+
+  if (!sessionId) {
     detachActivityListeners();
-    currentCaptureSessionId = null;
     trackedTabIds = new Set();
-    return [];
+    return { sessionId: null, rawEvents: [] };
   }
 
   const tabIds = Array.from(trackedTabIds);
@@ -165,7 +257,7 @@ async function stopWindowEventCapture() {
       try {
         const response = await chrome.tabs.sendMessage(tabId, {
           type: EVENT_RECORDER_STOP,
-          sessionId: currentCaptureSessionId,
+          sessionId,
         });
         return response && Array.isArray(response.events) ? response.events : [];
       } catch {
@@ -174,17 +266,96 @@ async function stopWindowEventCapture() {
     })
   );
 
-  const activities = responseList.flat().sort((a, b) => {
+  const rawEvents = [...sessionMetaEvents, ...responseList.flat()].sort((a, b) => {
     const aTime = typeof a?.timestamp === "string" ? Date.parse(a.timestamp) : 0;
     const bTime = typeof b?.timestamp === "string" ? Date.parse(b.timestamp) : 0;
-    return aTime - bTime;
+    if (aTime !== bTime) return aTime - bTime;
+
+    const aElapsed = typeof a?.elapsedMs === "number" ? a.elapsedMs : 0;
+    const bElapsed = typeof b?.elapsedMs === "number" ? b.elapsedMs : 0;
+    return aElapsed - bElapsed;
   });
 
   detachActivityListeners();
   isEventCaptureRunning = false;
   currentCaptureSessionId = null;
   trackedTabIds = new Set();
-  return activities;
+  sessionMetaEvents = [];
+  sessionMetaEventSeq = 0;
+  sessionStartedAtMs = 0;
+
+  return { sessionId, rawEvents };
+}
+
+function buildTraceStats(rawEvents) {
+  const uniqueTabs = new Set();
+  let navigationCount = 0;
+  let keyboardCount = 0;
+  let domSummaryCount = 0;
+
+  for (const event of rawEvents) {
+    if (typeof event.tabId === "number") uniqueTabs.add(event.tabId);
+    if (event.type === "page.navigation") navigationCount += 1;
+    if (event.type === "ui.keydown") keyboardCount += 1;
+    if (event.type === "page.dom_summary") domSummaryCount += 1;
+  }
+
+  return {
+    tabCount: uniqueTabs.size,
+    eventCount: rawEvents.length,
+    navigationCount,
+    keyboardCount,
+    domSummaryCount,
+  };
+}
+
+function mapRawToLegacyAction(event) {
+  if (!event || typeof event !== "object") return "activity";
+
+  if (event.type === "ui.click") {
+    if (event.details?.isButton) return "click button";
+    if (event.details?.isLink) return "click link";
+    return "click";
+  }
+  if (event.type === "ui.keydown") return "keyboard input";
+  if (event.type === "ui.input") return "text input";
+  if (event.type === "ui.change") return "field change";
+  if (event.type === "ui.submit") return "submit form";
+  if (event.type === "page.navigation") return "page navigation";
+  if (event.type === "page.visibility") return "page visibility";
+  if (event.type === "page.dom_summary") return "page dom summary";
+  if (event.type === "tab.activated") return "tab activated";
+  if (event.type === "tab.updated") return "tab updated";
+
+  return "activity";
+}
+
+function toLegacyActivities(rawEvents) {
+  return rawEvents.slice(0, 5000).map((event) => ({
+    type: typeof event.type === "string" ? event.type : "unknown",
+    action: mapRawToLegacyAction(event),
+    timestamp: typeof event.timestamp === "string" ? event.timestamp : new Date(0).toISOString(),
+    elapsedMs: typeof event.elapsedMs === "number" ? event.elapsedMs : null,
+    area: typeof event.area === "string" ? event.area : "unknown",
+    target: typeof event.target === "string" && event.target ? event.target : "unknown",
+    label: typeof event.label === "string" ? event.label : null,
+    selector: typeof event.selector === "string" ? event.selector : null,
+    url: typeof event.url === "string" ? event.url : null,
+    pageTitle: typeof event.pageTitle === "string" ? event.pageTitle : null,
+    details: sanitizeDetails(event.details),
+  }));
+}
+
+function buildTrace(rawEvents, sessionId, traceStartedAt, traceCompletedAt) {
+  return {
+    version: "2.0",
+    sessionId,
+    startedAt: traceStartedAt,
+    completedAt: traceCompletedAt,
+    rawEvents,
+    semanticActions: [],
+    stats: buildTraceStats(rawEvents),
+  };
 }
 
 async function startRecording() {
@@ -200,7 +371,7 @@ async function startRecording() {
       },
       audio: true,
     });
-  } catch (error) {
+  } catch {
     setStatus("Recording was cancelled or permission was denied.");
     setRecordingUI(false);
     return;
@@ -300,7 +471,12 @@ async function stopRecording() {
   }
 
   const completedAt = new Date().toISOString();
-  const activities = await stopWindowEventCapture();
+  const captureResult = await stopWindowEventCapture();
+  const sessionId = captureResult.sessionId || createSessionId();
+  const rawEvents = Array.isArray(captureResult.rawEvents) ? captureResult.rawEvents : [];
+
+  const trace = buildTrace(rawEvents, sessionId, startedAt || completedAt, completedAt);
+  const legacyActivities = toLegacyActivities(rawEvents);
 
   const formData = new FormData();
   formData.append("sourceTabId", Number.isFinite(sourceTabId) ? String(sourceTabId) : "");
@@ -308,10 +484,11 @@ async function stopRecording() {
   formData.append("completedAt", completedAt);
   formData.append("note", "Browser recording completed from extension");
   formData.append("video", videoBlob, "browser-recording.webm");
-  formData.append("activities", JSON.stringify(activities));
+  formData.append("trace", JSON.stringify(trace));
+  formData.append("activities", JSON.stringify(legacyActivities));
 
-  if (activities.length > 0) {
-    setStatus(`Uploading recording and ${activities.length} captured activity events...`);
+  if (rawEvents.length > 0) {
+    setStatus(`Uploading recording and ${rawEvents.length} trace events...`);
   } else {
     setStatus("Uploading recording...");
   }

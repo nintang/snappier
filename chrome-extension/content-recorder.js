@@ -1,7 +1,9 @@
 const EVENT_RECORDER_START = "TREEHACKS_EVENT_RECORDER_START";
 const EVENT_RECORDER_STOP = "TREEHACKS_EVENT_RECORDER_STOP";
 const MAX_EVENTS = 5000;
-const DOM_SUMMARY_INTERVAL_MS = 2000;
+const DOM_SUMMARY_INTERVAL_MS = 5000;
+const DOM_INTERACTIVE_DELTA_THRESHOLD = 10;
+const TEXT_SNIPPET_MAX_LENGTH = 110;
 
 if (!window.__treeHacksEventRecorderInstalled) {
   window.__treeHacksEventRecorderInstalled = true;
@@ -15,6 +17,10 @@ if (!window.__treeHacksEventRecorderInstalled) {
     eventSeq: 0,
     domSummaryTimer: null,
     lastKnownUrl: null,
+    lastInteractionArea: "unknown",
+    lastDomSignature: null,
+    lastDomInteractiveCount: null,
+    lastDomSummaryEmittedAtMs: 0,
     originalPushState: null,
     originalReplaceState: null,
   };
@@ -52,6 +58,24 @@ if (!window.__treeHacksEventRecorderInstalled) {
       hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
     }
     return (hash >>> 0).toString(16);
+  }
+
+  function normalizeWhitespace(value) {
+    if (typeof value !== "string") return "";
+    return value.replace(/\s+/g, " ").trim();
+  }
+
+  function sanitizeTextSnippet(value) {
+    const base = normalizeWhitespace(value);
+    if (!base) return null;
+
+    const redacted = base
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted_email]")
+      .replace(/\b(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S+/gi, "[redacted_secret]")
+      .replace(/\b[A-Za-z0-9_-]{24,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[redacted_jwt]")
+      .replace(/\b\d{13,19}\b/g, "[redacted_numeric]");
+
+    return toShortText(redacted, TEXT_SNIPPET_MAX_LENGTH);
   }
 
   function getTargetElement(input) {
@@ -156,6 +180,57 @@ if (!window.__treeHacksEventRecorderInstalled) {
     return segments.join(" > ");
   }
 
+  function toPathname(urlValue) {
+    if (typeof urlValue !== "string" || !urlValue.trim()) return null;
+    try {
+      const parsed = new URL(urlValue, window.location.href);
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return null;
+    }
+  }
+
+  function getTextSnippet(element) {
+    if (!(element instanceof Element) || isSensitiveField(element)) return null;
+
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      return sanitizeTextSnippet(
+        element.getAttribute("placeholder") ||
+          element.getAttribute("aria-label") ||
+          element.getAttribute("name") ||
+          ""
+      );
+    }
+
+    if (element instanceof HTMLSelectElement) {
+      return sanitizeTextSnippet(
+        element.getAttribute("aria-label") || element.getAttribute("name") || ""
+      );
+    }
+
+    return sanitizeTextSnippet(element.textContent || "");
+  }
+
+  function getTargetFingerprint(element) {
+    if (!(element instanceof Element)) return null;
+
+    const tag = element.tagName.toLowerCase();
+    const role = toShortText(element.getAttribute("role"), 80) || "";
+    const testId =
+      toShortText(element.getAttribute("data-testid"), 120) ||
+      toShortText(element.getAttribute("data-test"), 120) ||
+      "";
+    const nameAttr = toShortText(element.getAttribute("name"), 120) || "";
+    const inputType = element instanceof HTMLInputElement ? toShortText(element.type, 40) || "" : "";
+    const hrefPath = element instanceof HTMLAnchorElement ? toPathname(element.href) || "" : "";
+    const descriptor = [tag, role, testId, nameAttr, inputType, hrefPath]
+      .filter(Boolean)
+      .join("|");
+
+    if (!descriptor) return null;
+    return simpleHash(descriptor);
+  }
+
   function isSensitiveField(element) {
     if (!(element instanceof Element)) return false;
 
@@ -230,15 +305,43 @@ if (!window.__treeHacksEventRecorderInstalled) {
     };
   }
 
+  function resolveAreaWithSource(targetElement) {
+    if (targetElement instanceof Element) {
+      const area = getArea(targetElement);
+      if (area !== "unknown") {
+        state.lastInteractionArea = area;
+      }
+
+      if (area !== "unknown") {
+        return { area, areaSource: "target" };
+      }
+    }
+
+    if (state.lastInteractionArea && state.lastInteractionArea !== "unknown") {
+      return { area: state.lastInteractionArea, areaSource: "last_interaction" };
+    }
+
+    return { area: "unknown", areaSource: "fallback" };
+  }
+
   function pushEvent(type, target, details) {
     if (!state.active) return;
 
     const element = getTargetElement(target);
+    const areaResolution = resolveAreaWithSource(element);
     const timestamp = new Date();
     const elapsedMs =
       state.startedAtMs > 0 && Number.isFinite(state.startedAtMs)
         ? Math.max(0, timestamp.getTime() - state.startedAtMs)
         : 0;
+
+    const mergedDetails =
+      details && typeof details === "object"
+        ? {
+            ...details,
+            areaSource: areaResolution.areaSource,
+          }
+        : { areaSource: areaResolution.areaSource };
 
     state.events.push({
       eventId: `${state.sessionId || "session"}:${state.tabId}:${timestamp.getTime()}:${state.eventSeq++}`,
@@ -247,13 +350,13 @@ if (!window.__treeHacksEventRecorderInstalled) {
       timestamp: timestamp.toISOString(),
       elapsedMs,
       tabId: state.tabId,
-      area: getArea(element),
+      area: areaResolution.area,
       target: getTargetDescriptor(element),
       selector: getSelector(element),
       label: getElementLabel(element),
       url: window.location.href,
       pageTitle: toShortText(document.title, 240),
-      details: sanitizeDetails(details),
+      details: sanitizeDetails(mergedDetails),
     });
 
     if (state.events.length > MAX_EVENTS) {
@@ -271,8 +374,44 @@ if (!window.__treeHacksEventRecorderInstalled) {
     state.lastKnownUrl = toUrl || window.location.href;
   }
 
-  function emitDomSummary() {
-    pushEvent("page.dom_summary", document.body || document.documentElement, buildDomSummary());
+  function maybeEmitDomSummary(reasonHint = "heartbeat") {
+    if (!state.active) return;
+
+    const summary = buildDomSummary();
+    const now = Date.now();
+    const interactiveDelta =
+      typeof state.lastDomInteractiveCount === "number"
+        ? Math.abs(summary.interactiveCount - state.lastDomInteractiveCount)
+        : null;
+    const signatureChanged =
+      typeof state.lastDomSignature === "string" && state.lastDomSignature
+        ? state.lastDomSignature !== summary.domSignature
+        : true;
+    const heartbeatDue =
+      state.lastDomSummaryEmittedAtMs <= 0 ||
+      now - state.lastDomSummaryEmittedAtMs >= DOM_SUMMARY_INTERVAL_MS;
+
+    let changeReason = null;
+    if (signatureChanged) {
+      changeReason = "signature_change";
+    } else if (interactiveDelta !== null && interactiveDelta >= DOM_INTERACTIVE_DELTA_THRESHOLD) {
+      changeReason = "interactive_delta";
+    } else if (reasonHint === "post_interaction" && interactiveDelta !== null && interactiveDelta > 0) {
+      changeReason = "post_interaction";
+    } else if (heartbeatDue) {
+      changeReason = "heartbeat";
+    }
+
+    if (!changeReason) return;
+
+    pushEvent("page.dom_summary", null, {
+      ...summary,
+      changeReason,
+    });
+
+    state.lastDomSignature = summary.domSignature;
+    state.lastDomInteractiveCount = summary.interactiveCount;
+    state.lastDomSummaryEmittedAtMs = now;
   }
 
   function emitVisibility() {
@@ -286,6 +425,25 @@ if (!window.__treeHacksEventRecorderInstalled) {
     const role =
       element instanceof Element ? toShortText(element.getAttribute("role"), 80) : null;
     const tag = element instanceof Element ? element.tagName.toLowerCase() : "";
+    const inputType =
+      element instanceof HTMLInputElement ? toShortText(element.type, 40) : null;
+    const testId =
+      element instanceof Element
+        ? toShortText(
+            element.getAttribute("data-testid") || element.getAttribute("data-test"),
+            120
+          )
+        : null;
+    const nameAttr =
+      element instanceof Element ? toShortText(element.getAttribute("name"), 120) : null;
+    const hasAriaLabel =
+      element instanceof Element ? Boolean(toShortText(element.getAttribute("aria-label"), 160)) : false;
+    const hrefPath =
+      element instanceof HTMLAnchorElement ? toPathname(element.href) : null;
+    const textSnippet = getTextSnippet(element);
+    const isContentEditable =
+      element instanceof Element ? element.isContentEditable : false;
+    const targetFingerprint = getTargetFingerprint(element);
 
     pushEvent("ui.click", element, {
       button: typeof event.button === "number" ? event.button : null,
@@ -294,7 +452,18 @@ if (!window.__treeHacksEventRecorderInstalled) {
       role,
       isButton: tag === "button" || role === "button",
       isLink: tag === "a" || role === "link",
+      tagName: tag || null,
+      inputType,
+      testId,
+      nameAttr,
+      hasAriaLabel,
+      hrefPath,
+      textSnippet,
+      isContentEditable,
+      targetFingerprint,
     });
+
+    maybeEmitDomSummary("post_interaction");
   }
 
   function onSubmit(event) {
@@ -302,6 +471,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
     pushEvent("ui.submit", element, {
       method: element instanceof HTMLFormElement ? toShortText(element.method, 24) : null,
     });
+    maybeEmitDomSummary("post_interaction");
   }
 
   function onChange(event) {
@@ -319,6 +489,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       sensitive,
       valueLength,
     });
+    maybeEmitDomSummary("post_interaction");
   }
 
   function onInput(event) {
@@ -337,6 +508,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       valueLength,
       inputType: toShortText(event.inputType || "", 80),
     });
+    maybeEmitDomSummary("post_interaction");
   }
 
   function onKeyDown(event) {
@@ -359,21 +531,21 @@ if (!window.__treeHacksEventRecorderInstalled) {
     const toUrl = window.location.href;
     if (fromUrl === toUrl) return;
     emitNavigation("history", fromUrl, toUrl);
-    emitDomSummary();
+    maybeEmitDomSummary("post_interaction");
   }
 
   function onHashChange() {
     const fromUrl = state.lastKnownUrl || window.location.href;
     const toUrl = window.location.href;
     emitNavigation("hashchange", fromUrl, toUrl);
-    emitDomSummary();
+    maybeEmitDomSummary("post_interaction");
   }
 
   function startDomSummaryTimer() {
     if (state.domSummaryTimer) return;
     state.domSummaryTimer = window.setInterval(() => {
       if (!state.active) return;
-      emitDomSummary();
+      maybeEmitDomSummary("heartbeat");
     }, DOM_SUMMARY_INTERVAL_MS);
   }
 
@@ -454,6 +626,10 @@ if (!window.__treeHacksEventRecorderInstalled) {
         ? Date.parse(startedAt)
         : Date.now();
       state.lastKnownUrl = window.location.href;
+      state.lastInteractionArea = "unknown";
+      state.lastDomSignature = null;
+      state.lastDomInteractiveCount = null;
+      state.lastDomSummaryEmittedAtMs = 0;
 
       if (!wasActive) {
         attachListeners();
@@ -462,7 +638,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       patchHistory();
       startDomSummaryTimer();
       emitNavigation("load", null, state.lastKnownUrl);
-      emitDomSummary();
+      maybeEmitDomSummary("heartbeat");
       return;
     }
 
@@ -473,6 +649,10 @@ if (!window.__treeHacksEventRecorderInstalled) {
     state.sessionId = null;
     state.tabId = -1;
     state.lastKnownUrl = null;
+    state.lastInteractionArea = "unknown";
+    state.lastDomSignature = null;
+    state.lastDomInteractiveCount = null;
+    state.lastDomSummaryEmittedAtMs = 0;
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

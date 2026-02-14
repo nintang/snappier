@@ -1,4 +1,5 @@
 import { getProcessResult, type TraceEvent } from "@/lib/process-store";
+import { buildTraceEpisodes, computeTraceQuality } from "@/lib/trace-quality";
 import { NextResponse } from "next/server";
 
 type Params = {
@@ -53,22 +54,34 @@ export async function GET(_: Request, context: Params) {
         },
         semanticActions: [],
         compactRawSample: [],
+        quality: {
+          unknownAreaRatio: 0,
+          domSummaryRatio: 0,
+          lowConfidenceActionRatio: 0,
+          topUnknownPatterns: [],
+        },
+        episodes: [],
       },
       { status: 200 }
     );
   }
 
   const rawEvents = payload.trace.rawEvents;
+  const semanticActions = payload.trace.semanticActions;
+  const quality = computeTraceQuality(rawEvents, semanticActions);
+  const episodes = buildTraceEpisodes(rawEvents, semanticActions, 10000);
 
   return NextResponse.json({
     processId: id,
     summary: {
       startedAt: payload.trace.startedAt,
       completedAt: payload.trace.completedAt,
-      totalActions: payload.trace.semanticActions.length,
+      totalActions: semanticActions.length,
       pagesVisited: collectPagesVisited(rawEvents),
     },
-    semanticActions: payload.trace.semanticActions,
+    semanticActions,
     compactRawSample: buildCompactSample(rawEvents, 500),
+    quality,
+    episodes,
   });
 }

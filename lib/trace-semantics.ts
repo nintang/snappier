@@ -2,6 +2,7 @@ import type { SemanticAction, SemanticActionKind, TraceEvent } from "@/lib/proce
 
 const GROUP_WINDOW_MS = 1500;
 const MAX_DESCRIPTION_LENGTH = 280;
+const VISIBILITY_CORRELATION_WINDOW_MS = 400;
 
 function normalizeText(value: string | null | undefined) {
   if (!value) return null;
@@ -24,6 +25,50 @@ function clampConfidence(value: number) {
   return Math.min(1, Math.max(0, value));
 }
 
+function isGenericLabel(value: string | null) {
+  if (!value) return true;
+  const normalized = value.toLowerCase();
+  return (
+    normalized === "div" ||
+    normalized === "span" ||
+    normalized === "section" ||
+    normalized === "unknown"
+  );
+}
+
+function preprocessEvents(events: TraceEvent[]): TraceEvent[] {
+  const lastDomSummaryByTab = new Map<number, { domSignature: string; interactiveCount: number }>();
+  const filtered: TraceEvent[] = [];
+
+  for (const event of events) {
+    if (event.type !== "page.dom_summary") {
+      filtered.push(event);
+      continue;
+    }
+
+    const domSignature =
+      typeof event.details.domSignature === "string" && event.details.domSignature
+        ? event.details.domSignature
+        : "unknown";
+    const interactiveCount =
+      typeof event.details.interactiveCount === "number" ? event.details.interactiveCount : -1;
+    const previous = lastDomSummaryByTab.get(event.tabId);
+
+    if (
+      previous &&
+      previous.domSignature === domSignature &&
+      previous.interactiveCount === interactiveCount
+    ) {
+      continue;
+    }
+
+    lastDomSummaryByTab.set(event.tabId, { domSignature, interactiveCount });
+    filtered.push(event);
+  }
+
+  return filtered;
+}
+
 function createAction(params: {
   index: number;
   kind: SemanticActionKind;
@@ -32,9 +77,14 @@ function createAction(params: {
   tabId: number;
   description: string;
   confidence: number;
+  confidenceReason?: string;
   url: string | null;
   area: string;
   evidenceEventIds: string[];
+  context?: {
+    targetFingerprint?: string;
+    pagePath?: string;
+  };
 }): SemanticAction {
   return {
     actionId: `action-${params.index}`,
@@ -44,9 +94,11 @@ function createAction(params: {
     tabId: params.tabId,
     description: params.description,
     confidence: clampConfidence(params.confidence),
+    confidenceReason: params.confidenceReason,
     url: params.url,
     area: params.area,
     evidenceEventIds: params.evidenceEventIds,
+    context: params.context,
   };
 }
 
@@ -61,11 +113,7 @@ type EditBuffer = {
   evidenceEventIds: string[];
 };
 
-function flushEditBuffer(
-  actions: SemanticAction[],
-  buffer: EditBuffer,
-  actionIndex: number
-) {
+function flushEditBuffer(actions: SemanticAction[], buffer: EditBuffer, actionIndex: number) {
   const normalizedLabel = normalizeText(buffer.label);
   const probe = `${normalizedLabel || ""} ${buffer.selector || ""} ${buffer.url || ""}`.toLowerCase();
   const isSearch = probe.includes("search") || probe.includes("query") || probe.includes("find");
@@ -74,6 +122,11 @@ function flushEditBuffer(
   const description = isSearch
     ? `Edited search input ${fieldName} in ${buffer.area}`
     : `Edited ${fieldName} in ${buffer.area}`;
+  const confidenceReason = isSearch
+    ? "Detected search-like input from label/selector context."
+    : normalizedLabel
+      ? "Observed grouped field edits with a readable label."
+      : "Observed grouped field edits without a stable label.";
 
   actions.push(
     createAction({
@@ -84,9 +137,13 @@ function flushEditBuffer(
       tabId: buffer.tabId,
       description,
       confidence: normalizedLabel ? 0.84 : 0.7,
+      confidenceReason,
       url: buffer.url,
       area: buffer.area,
       evidenceEventIds: buffer.evidenceEventIds,
+      context: {
+        pagePath: toPathname(buffer.url) || undefined,
+      },
     })
   );
 }
@@ -95,11 +152,131 @@ function isEditEvent(event: TraceEvent) {
   return event.type === "ui.keydown" || event.type === "ui.input" || event.type === "ui.change";
 }
 
+function getVisibilityHintForSwitch(sortedEvents: TraceEvent[], event: TraceEvent, previousTabId: number | null) {
+  const correlated = sortedEvents.find(
+    (candidate): candidate is Extract<TraceEvent, { type: "page.visibility" }> => {
+      if (candidate.type !== "page.visibility") return false;
+      if (Math.abs(candidate.elapsedMs - event.elapsedMs) > VISIBILITY_CORRELATION_WINDOW_MS) return false;
+      if (candidate.tabId === event.tabId) return true;
+      if (previousTabId !== null && candidate.tabId === previousTabId) return true;
+      return false;
+    }
+  );
+
+  if (!correlated) return null;
+  return correlated.details.visibility === "hidden" ? "hidden" : "visible";
+}
+
+function classifyClick(event: Extract<TraceEvent, { type: "ui.click" }>) {
+  const role = String(event.details.role || "").toLowerCase();
+  const label = normalizeText(event.label);
+  const tagName = String(event.details.tagName || "").toLowerCase();
+  const hrefPath = normalizeText(event.details.hrefPath);
+  const testId = normalizeText(event.details.testId);
+  const textSnippet = normalizeText(event.details.textSnippet);
+  const targetFingerprint = normalizeText(event.details.targetFingerprint);
+
+  let kind: SemanticActionKind = "unknown";
+  let confidence = 0.52;
+
+  const positiveSignals: string[] = [];
+  const penalties: string[] = [];
+
+  if (Boolean(event.details.isButton) || role === "button" || tagName === "button") {
+    kind = "click_button";
+    confidence = 0.74;
+    positiveSignals.push("button signal from role/tag metadata");
+  }
+
+  if (Boolean(event.details.isLink) || role === "link" || tagName === "a" || Boolean(hrefPath)) {
+    if (kind !== "click_button") {
+      kind = "click_link";
+      confidence = 0.76;
+    }
+    positiveSignals.push("link signal from href/role metadata");
+  }
+
+  const menuProbe = `${label || ""} ${event.selector || ""} ${textSnippet || ""}`.toLowerCase();
+  if (menuProbe.includes("menu")) {
+    kind = "open_menu";
+    confidence = Math.max(confidence, 0.8);
+    positiveSignals.push("menu keyword in label/selector/text");
+  }
+
+  if (label && !isGenericLabel(label)) {
+    confidence += 0.09;
+    positiveSignals.push("readable click label");
+  }
+
+  if (testId) {
+    confidence += 0.08;
+    positiveSignals.push("stable test id");
+  }
+
+  if (hrefPath) {
+    confidence += 0.1;
+    positiveSignals.push("href path available");
+  }
+
+  if (targetFingerprint) {
+    confidence += 0.03;
+    positiveSignals.push("stable target fingerprint");
+  }
+
+  const genericTarget =
+    (tagName === "div" || tagName === "span" || tagName === "section" || !tagName) &&
+    !label &&
+    !testId &&
+    !hrefPath &&
+    !Boolean(event.details.isButton) &&
+    !Boolean(event.details.isLink);
+
+  if (genericTarget) {
+    confidence -= 0.22;
+    penalties.push("generic non-interactive target");
+  }
+
+  if (kind === "unknown") {
+    penalties.push("no strong role/tag/link metadata");
+  }
+
+  const phrase =
+    kind === "click_button"
+      ? "Clicked button"
+      : kind === "click_link"
+        ? "Clicked link"
+        : kind === "open_menu"
+          ? "Opened menu"
+          : "Clicked element";
+  const description = label ? `${phrase} "${label}" in ${event.area}` : `${phrase} in ${event.area}`;
+
+  const reasonParts = [
+    ...(positiveSignals.length > 0 ? [`Signals: ${positiveSignals.join(", ")}.`] : []),
+    ...(penalties.length > 0 ? [`Limits: ${penalties.join(", ")}.`] : []),
+  ];
+
+  return {
+    kind,
+    confidence: clampConfidence(confidence),
+    description,
+    confidenceReason:
+      reasonParts.length > 0
+        ? reasonParts.join(" ")
+        : "Default click classification from baseline metadata.",
+    context: {
+      targetFingerprint: targetFingerprint || undefined,
+      pagePath: toPathname(event.url) || undefined,
+    },
+  };
+}
+
 export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[] {
-  const sorted = [...rawEvents].sort((a, b) => {
-    if (a.elapsedMs !== b.elapsedMs) return a.elapsedMs - b.elapsedMs;
-    return Date.parse(a.timestamp) - Date.parse(b.timestamp);
-  });
+  const sorted = preprocessEvents(
+    [...rawEvents].sort((a, b) => {
+      if (a.elapsedMs !== b.elapsedMs) return a.elapsedMs - b.elapsedMs;
+      return Date.parse(a.timestamp) - Date.parse(b.timestamp);
+    })
+  );
 
   const actions: SemanticAction[] = [];
   let actionIndex = 0;
@@ -155,9 +332,48 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
           tabId: event.tabId,
           description,
           confidence: 0.95,
+          confidenceReason: "Direct page.navigation signal from instrumentation.",
           url: eventUrl,
           area: eventArea,
           evidenceEventIds: [event.eventId],
+          context: {
+            pagePath: toPath || undefined,
+          },
+        })
+      );
+      continue;
+    }
+
+    if (event.type === "tab.activated") {
+      const previousTabId =
+        typeof event.details.previousTabId === "number" ? event.details.previousTabId : null;
+      const visibilityHint = getVisibilityHintForSwitch(sorted, event, previousTabId);
+
+      const description =
+        previousTabId !== null && Number.isFinite(previousTabId)
+          ? `Switched tab from ${previousTabId} to ${event.tabId}`
+          : `Switched to tab ${event.tabId}`;
+      const confidence = visibilityHint ? 0.92 : 0.84;
+      const confidenceReason = visibilityHint
+        ? `tab.activated event corroborated by nearby page.visibility=${visibilityHint}.`
+        : "Direct tab.activated signal without nearby visibility corroboration.";
+
+      actions.push(
+        createAction({
+          index: actionIndex++,
+          kind: "switch_tab",
+          startMs: event.elapsedMs,
+          endMs: event.elapsedMs,
+          tabId: event.tabId,
+          description,
+          confidence,
+          confidenceReason,
+          url: eventUrl,
+          area: eventArea,
+          evidenceEventIds: [event.eventId],
+          context: {
+            pagePath: toPathname(eventUrl) || undefined,
+          },
         })
       );
       continue;
@@ -177,56 +393,36 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
           tabId: event.tabId,
           description,
           confidence: label ? 0.9 : 0.78,
+          confidenceReason: label
+            ? "Observed ui.submit event with identified form label."
+            : "Observed ui.submit event without form label.",
           url: eventUrl,
           area: eventArea,
           evidenceEventIds: [event.eventId],
+          context: {
+            pagePath: toPathname(eventUrl) || undefined,
+          },
         })
       );
       continue;
     }
 
     if (event.type === "ui.click") {
-      const role = String(event.details.role || "").toLowerCase();
-      const label = normalizeText(event.label);
-      let kind: SemanticActionKind = "unknown";
-      let confidence = 0.65;
-
-      if (Boolean(event.details.isButton) || role === "button") {
-        const menuProbe = `${label || ""} ${event.selector || ""}`.toLowerCase();
-        if (menuProbe.includes("menu")) {
-          kind = "open_menu";
-          confidence = label ? 0.88 : 0.72;
-        } else {
-          kind = "click_button";
-          confidence = label ? 0.87 : 0.7;
-        }
-      } else if (Boolean(event.details.isLink) || role === "link") {
-        kind = "click_link";
-        confidence = label ? 0.86 : 0.68;
-      }
-
-      const phrase =
-        kind === "click_button"
-          ? "Clicked button"
-          : kind === "click_link"
-            ? "Clicked link"
-            : kind === "open_menu"
-              ? "Opened menu"
-              : "Clicked element";
-      const description = label ? `${phrase} "${label}" in ${eventArea}` : `${phrase} in ${eventArea}`;
-
+      const clickDecision = classifyClick(event);
       actions.push(
         createAction({
           index: actionIndex++,
-          kind,
+          kind: clickDecision.kind,
           startMs: event.elapsedMs,
           endMs: event.elapsedMs,
           tabId: event.tabId,
-          description,
-          confidence,
+          description: clickDecision.description,
+          confidence: clickDecision.confidence,
+          confidenceReason: clickDecision.confidenceReason,
           url: eventUrl,
           area: eventArea,
           evidenceEventIds: [event.eventId],
+          context: clickDecision.context,
         })
       );
       continue;
