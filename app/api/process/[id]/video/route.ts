@@ -1,4 +1,4 @@
-import { getProcessResult, saveProcessVideo } from "@/lib/process-store";
+import { getProcessVideoData, saveProcessVideo } from "@/lib/process-store";
 import { NextResponse } from "next/server";
 
 type Params = {
@@ -7,17 +7,15 @@ type Params = {
 
 export async function GET(_: Request, context: Params) {
   const { id } = await context.params;
-  const payload = await getProcessResult(id);
-
-  if (!payload || !payload.video) {
+  const videoData = await getProcessVideoData(id);
+  if (!videoData) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
   }
 
-  const bytes = Buffer.from(payload.video.base64, "base64");
-  return new Response(bytes, {
+  return new Response(videoData.bytes, {
     status: 200,
     headers: {
-      "Content-Type": payload.video.mimeType || "video/webm",
+      "Content-Type": videoData.mimeType || "video/webm",
       "Cache-Control": "no-store",
     },
   });
@@ -33,10 +31,9 @@ export async function POST(request: Request, context: Params) {
   }
 
   const bytes = await videoFile.arrayBuffer();
-  const base64 = Buffer.from(bytes).toString("base64");
   const saved = await saveProcessVideo(id, {
     mimeType: videoFile.type || "video/webm",
-    base64,
+    bytes: new Uint8Array(bytes),
   });
 
   if (!saved) {

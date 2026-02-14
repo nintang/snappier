@@ -1,6 +1,13 @@
+import path from "node:path";
+import { readFile, rm } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-import { normalizeRawEvents, normalizeSemanticActions } from "@/lib/process-store";
+import {
+  getProcessResult,
+  normalizeRawEvents,
+  normalizeSemanticActions,
+  saveProcessResult,
+} from "@/lib/process-store";
 
 describe("normalizeRawEvents", () => {
   it("accepts legacy click payloads and preserves compatibility", () => {
@@ -143,5 +150,115 @@ describe("normalizeSemanticActions", () => {
     expect(actions[0].confidenceReason).toContain("tab.activated");
     expect(actions[0].context?.targetFingerprint).toBe("abc");
     expect(actions[0].context?.pagePath).toBe("/dashboard");
+  });
+});
+
+describe("compact trace persistence", () => {
+  it("stores url table + filtered actions and dedupes consecutive click bursts", async () => {
+    const processId = `trace-compact-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const startedAt = "2026-02-14T00:00:00.000Z";
+    const completedAt = "2026-02-14T00:00:10.000Z";
+
+    await saveProcessResult(processId, {
+      sourceTabId: 11,
+      startedAt,
+      completedAt,
+      note: "compact test",
+      video: null,
+      activities: [],
+      trace: {
+        version: "2.0",
+        sessionId: "session-compact",
+        startedAt,
+        completedAt,
+        rawEvents: normalizeRawEvents(
+          [
+            {
+              type: "page.navigation",
+              elapsedMs: 100,
+              tabId: 11,
+              url: "https://example.com/a",
+              details: { toUrl: "https://example.com/a", trigger: "load" },
+            },
+            {
+              type: "page.dom_summary",
+              elapsedMs: 120,
+              tabId: 11,
+              url: "https://example.com/a",
+              details: { interactiveCount: 22, domSignature: "sig-a" },
+            },
+            {
+              type: "ui.click",
+              elapsedMs: 1000,
+              tabId: 11,
+              url: "https://example.com/a",
+              selector: "button.save",
+              details: { button: 0, x: 10, y: 20, textSnippet: "Save", isButton: true },
+            },
+            {
+              type: "ui.click",
+              elapsedMs: 1120,
+              tabId: 11,
+              url: "https://example.com/a",
+              selector: "button.save",
+              details: { button: 0, x: 11, y: 20, textSnippet: "Save", isButton: true },
+            },
+            {
+              type: "ui.input",
+              elapsedMs: 1500,
+              tabId: 11,
+              url: "https://example.com/a",
+              details: { valueLength: 3, sensitive: false },
+            },
+            {
+              type: "ui.keydown",
+              elapsedMs: 1700,
+              tabId: 11,
+              url: "https://example.com/a",
+              details: { code: "Enter", ctrlKey: false },
+            },
+            {
+              type: "tab.activated",
+              elapsedMs: 2300,
+              tabId: 22,
+              url: "https://example.com/b",
+              details: { previousTabId: 11 },
+            },
+          ],
+          { startedAt, sessionId: "session-compact", defaultTabId: 11 }
+        ),
+        semanticActions: [],
+        stats: {
+          tabCount: 2,
+          eventCount: 7,
+          navigationCount: 1,
+          keyboardCount: 1,
+          domSummaryCount: 1,
+        },
+      },
+    });
+
+    const filePath = path.join(process.cwd(), ".process-store", `${processId}.json`);
+    const persisted = JSON.parse(await readFile(filePath, "utf8")) as {
+      trace?: {
+        version?: string;
+        urlTable?: Record<string, string>;
+        actions?: Array<{ type?: string; selector?: string; count?: number }>;
+      };
+    };
+
+    expect(persisted.trace?.version).toBe("3.0");
+    expect(Object.keys(persisted.trace?.urlTable || {})).not.toHaveLength(0);
+    const actions = persisted.trace?.actions || [];
+    expect(actions.some((action) => action.type === "page.dom_summary")).toBe(false);
+    expect(actions.some((action) => action.type === "keyboard.keydown")).toBe(true);
+    const saveClick = actions.find((action) => action.type === "ui.click" && action.selector === "button.save");
+    expect(saveClick?.count).toBe(2);
+
+    const hydrated = await getProcessResult(processId);
+    expect(hydrated?.trace?.rawEvents.some((event) => event.type === "page.dom_summary")).toBe(false);
+    expect(hydrated?.trace?.rawEvents.some((event) => event.type === "ui.keydown")).toBe(true);
+
+    await rm(filePath, { force: true });
   });
 });

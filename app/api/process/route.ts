@@ -4,13 +4,21 @@ import {
   normalizeActivities,
   normalizeTraceV2,
   saveProcessResult,
+  saveProcessVideo,
   type ProcessPayload,
 } from "@/lib/process-store";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
+type ProcessRequestBody = Partial<ProcessPayload> & {
+  video?: {
+    mimeType?: string;
+    base64?: string;
+  } | null;
+};
+
 export async function POST(request: Request) {
-  const body = (await request.json()) as Partial<ProcessPayload>;
+  const body = (await request.json()) as ProcessRequestBody;
 
   if (!body.note || !body.startedAt || !body.completedAt) {
     return NextResponse.json(
@@ -50,16 +58,20 @@ export async function POST(request: Request) {
     startedAt: body.startedAt,
     completedAt: body.completedAt,
     sourceTabId,
-    video:
-      body.video && body.video.base64 && body.video.mimeType
-        ? {
-            base64: body.video.base64,
-            mimeType: body.video.mimeType,
-          }
-        : null,
+    video: null,
     activities,
     trace,
   });
+
+  if (body.video?.mimeType && typeof body.video.base64 === "string" && body.video.base64.trim()) {
+    const videoSaved = await saveProcessVideo(processId, {
+      mimeType: body.video.mimeType,
+      bytes: new Uint8Array(Buffer.from(body.video.base64, "base64")),
+    });
+    if (!videoSaved) {
+      return NextResponse.json({ error: "Failed to store video" }, { status: 500 });
+    }
+  }
 
   return NextResponse.json({ processId });
 }

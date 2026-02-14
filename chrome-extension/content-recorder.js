@@ -7,6 +7,7 @@ const TEXT_SNIPPET_MAX_LENGTH = 110;
 
 if (!window.__treeHacksEventRecorderInstalled) {
   window.__treeHacksEventRecorderInstalled = true;
+  const isTopFrame = window.top === window;
 
   const state = {
     active: false,
@@ -17,6 +18,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
     eventSeq: 0,
     domSummaryTimer: null,
     lastKnownUrl: null,
+    captureUrl: null,
     lastInteractionArea: "unknown",
     lastDomSignature: null,
     lastDomInteractiveCount: null,
@@ -190,6 +192,20 @@ if (!window.__treeHacksEventRecorderInstalled) {
     }
   }
 
+  function isUsableUrl(urlValue) {
+    return typeof urlValue === "string" && /^https?:\/\/|^chrome-extension:\/\//i.test(urlValue.trim());
+  }
+
+  function resolveEventUrl() {
+    const current = typeof window.location.href === "string" ? window.location.href : "";
+    if (current && current !== "about:blank") return current;
+
+    if (isUsableUrl(state.captureUrl)) return state.captureUrl;
+    if (isUsableUrl(document.referrer)) return document.referrer;
+
+    return current || null;
+  }
+
   function getTextSnippet(element) {
     if (!(element instanceof Element) || isSensitiveField(element)) return null;
 
@@ -354,7 +370,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       target: getTargetDescriptor(element),
       selector: getSelector(element),
       label: getElementLabel(element),
-      url: window.location.href,
+      url: resolveEventUrl(),
       pageTitle: toShortText(document.title, 240),
       details: sanitizeDetails(mergedDetails),
     });
@@ -592,9 +608,11 @@ if (!window.__treeHacksEventRecorderInstalled) {
     document.addEventListener("change", onChange, true);
     document.addEventListener("submit", onSubmit, true);
 
-    window.addEventListener("popstate", onHistoryNavigation, true);
-    window.addEventListener("hashchange", onHashChange, true);
-    document.addEventListener("visibilitychange", emitVisibility, true);
+    if (isTopFrame) {
+      window.addEventListener("popstate", onHistoryNavigation, true);
+      window.addEventListener("hashchange", onHashChange, true);
+      document.addEventListener("visibilitychange", emitVisibility, true);
+    }
   }
 
   function detachListeners() {
@@ -604,12 +622,14 @@ if (!window.__treeHacksEventRecorderInstalled) {
     document.removeEventListener("change", onChange, true);
     document.removeEventListener("submit", onSubmit, true);
 
-    window.removeEventListener("popstate", onHistoryNavigation, true);
-    window.removeEventListener("hashchange", onHashChange, true);
-    document.removeEventListener("visibilitychange", emitVisibility, true);
+    if (isTopFrame) {
+      window.removeEventListener("popstate", onHistoryNavigation, true);
+      window.removeEventListener("hashchange", onHashChange, true);
+      document.removeEventListener("visibilitychange", emitVisibility, true);
+    }
   }
 
-  function setActive(active, startedAt, sessionId, tabId) {
+  function setActive(active, startedAt, sessionId, tabId, captureUrl) {
     if (active && state.active && state.sessionId && state.sessionId === sessionId) {
       return;
     }
@@ -621,6 +641,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       state.events = [];
       state.sessionId = typeof sessionId === "string" && sessionId ? sessionId : `session-${Date.now()}`;
       state.tabId = Number.isFinite(tabId) ? Math.trunc(tabId) : -1;
+      state.captureUrl = isUsableUrl(captureUrl) ? captureUrl : null;
       state.eventSeq = 0;
       state.startedAtMs = Number.isFinite(Date.parse(startedAt || ""))
         ? Date.parse(startedAt)
@@ -635,19 +656,24 @@ if (!window.__treeHacksEventRecorderInstalled) {
         attachListeners();
       }
 
-      patchHistory();
-      startDomSummaryTimer();
-      emitNavigation("load", null, state.lastKnownUrl);
-      maybeEmitDomSummary("heartbeat");
+      if (isTopFrame) {
+        patchHistory();
+        startDomSummaryTimer();
+        emitNavigation("load", null, state.lastKnownUrl);
+        maybeEmitDomSummary("heartbeat");
+      }
       return;
     }
 
-    stopDomSummaryTimer();
-    restoreHistory();
+    if (isTopFrame) {
+      stopDomSummaryTimer();
+      restoreHistory();
+    }
     detachListeners();
 
     state.sessionId = null;
     state.tabId = -1;
+    state.captureUrl = null;
     state.lastKnownUrl = null;
     state.lastInteractionArea = "unknown";
     state.lastDomSignature = null;
@@ -655,32 +681,43 @@ if (!window.__treeHacksEventRecorderInstalled) {
     state.lastDomSummaryEmittedAtMs = 0;
   }
 
+  function startCapture(startedAt, sessionId, tabId, captureUrl) {
+    setActive(true, startedAt, sessionId, tabId, captureUrl);
+    return { ok: true };
+  }
+
+  function stopCapture(sessionId) {
+    if (typeof sessionId === "string" && state.sessionId && sessionId !== state.sessionId) {
+      return { ok: true, events: [] };
+    }
+
+    const events = Array.isArray(state.events) ? state.events.slice() : [];
+    setActive(false);
+    return { ok: true, events };
+  }
+
+  window.__treeHacksEventRecorderControl = {
+    start: startCapture,
+    stop: stopCapture,
+  };
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message !== "object") return;
 
     if (message.type === EVENT_RECORDER_START) {
-      setActive(
-        true,
-        typeof message.startedAt === "string" ? message.startedAt : "",
-        typeof message.sessionId === "string" ? message.sessionId : null,
-        typeof message.tabId === "number" ? message.tabId : -1
+      sendResponse(
+        startCapture(
+          typeof message.startedAt === "string" ? message.startedAt : "",
+          typeof message.sessionId === "string" ? message.sessionId : null,
+          typeof message.tabId === "number" ? message.tabId : -1,
+          typeof message.captureUrl === "string" ? message.captureUrl : null
+        )
       );
-      sendResponse({ ok: true });
       return;
     }
 
     if (message.type === EVENT_RECORDER_STOP) {
-      if (
-        typeof message.sessionId === "string" &&
-        state.sessionId &&
-        message.sessionId !== state.sessionId
-      ) {
-        sendResponse({ ok: true, events: [] });
-        return;
-      }
-
-      setActive(false);
-      sendResponse({ ok: true, events: state.events });
+      sendResponse(stopCapture(typeof message.sessionId === "string" ? message.sessionId : ""));
       return;
     }
   });

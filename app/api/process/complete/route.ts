@@ -4,6 +4,7 @@ import {
   normalizeActivities,
   normalizeTraceV2,
   saveProcessResult,
+  saveProcessVideo,
 } from "@/lib/process-store";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
@@ -59,22 +60,24 @@ export async function POST(request: Request) {
     activities = activitiesFromRawEvents(trace.rawEvents);
   }
 
-  const videoBytes = await videoFile.arrayBuffer();
-  const base64 = Buffer.from(videoBytes).toString("base64");
-
   const processId = randomUUID();
   await saveProcessResult(processId, {
     sourceTabId,
     startedAt,
     completedAt,
     note,
-    video: {
-      mimeType: videoFile.type || "video/webm",
-      base64,
-    },
+    video: null,
     activities,
     trace,
   });
+
+  const videoSaved = await saveProcessVideo(processId, {
+    mimeType: videoFile.type || "video/webm",
+    bytes: new Uint8Array(await videoFile.arrayBuffer()),
+  });
+  if (!videoSaved) {
+    return NextResponse.json({ error: "Failed to store video" }, { status: 500 });
+  }
 
   return NextResponse.json({ processId });
 }

@@ -1,7 +1,5 @@
 const params = new URLSearchParams(window.location.search);
 const sourceTabId = Number(params.get("tabId"));
-const EVENT_RECORDER_START = "TREEHACKS_EVENT_RECORDER_START";
-const EVENT_RECORDER_STOP = "TREEHACKS_EVENT_RECORDER_STOP";
 const SUPPORTED_PROTOCOLS = new Set(["http:", "https:"]);
 
 const statusEl = document.getElementById("status");
@@ -128,6 +126,37 @@ function appendMetaEvent(type, tabId, tab, details) {
   sessionMetaEvents.push(createMetaEvent(type, tabId, tab, details));
 }
 
+async function startCaptureInAllFrames(tabId, sessionStartedAt, sessionId, tabUrl) {
+  const results = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    func: (startedAtArg, sessionIdArg, tabIdArg, tabUrlArg) => {
+      const control = window.__treeHacksEventRecorderControl;
+      if (!control || typeof control.start !== "function") return { ok: false };
+      return control.start(startedAtArg, sessionIdArg, tabIdArg, tabUrlArg);
+    },
+    args: [sessionStartedAt, sessionId, tabId, tabUrl],
+  });
+
+  return Array.isArray(results) && results.some((result) => Boolean(result?.result?.ok));
+}
+
+async function stopCaptureInAllFrames(tabId, sessionId) {
+  const results = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    func: (sessionIdArg) => {
+      const control = window.__treeHacksEventRecorderControl;
+      if (!control || typeof control.stop !== "function") return { ok: false, events: [] };
+      return control.stop(sessionIdArg);
+    },
+    args: [sessionId],
+  });
+
+  if (!Array.isArray(results)) return [];
+  return results.flatMap((result) =>
+    result && result.result && Array.isArray(result.result.events) ? result.result.events : []
+  );
+}
+
 async function ensureTabCaptureStarted(tabId, sessionStartedAt, sessionId) {
   if (!Number.isFinite(tabId) || tabId <= 0) return false;
 
@@ -136,18 +165,17 @@ async function ensureTabCaptureStarted(tabId, sessionStartedAt, sessionId) {
     if (!isCapturableTab(tab)) return false;
 
     await chrome.scripting.executeScript({
-      target: { tabId },
+      target: { tabId, allFrames: true },
       files: ["content-recorder.js"],
     });
 
-    const response = await chrome.tabs.sendMessage(tabId, {
-      type: EVENT_RECORDER_START,
-      startedAt: sessionStartedAt,
-      sessionId,
+    const started = await startCaptureInAllFrames(
       tabId,
-    });
-
-    if (response && response.ok) {
+      sessionStartedAt,
+      sessionId,
+      typeof tab.url === "string" ? tab.url : null
+    );
+    if (started) {
       trackedTabIds.add(tabId);
       return true;
     }
@@ -255,11 +283,7 @@ async function stopWindowEventCapture() {
   const responseList = await Promise.all(
     tabIds.map(async (tabId) => {
       try {
-        const response = await chrome.tabs.sendMessage(tabId, {
-          type: EVENT_RECORDER_STOP,
-          sessionId,
-        });
-        return response && Array.isArray(response.events) ? response.events : [];
+        return await stopCaptureInAllFrames(tabId, sessionId);
       } catch {
         return [];
       }

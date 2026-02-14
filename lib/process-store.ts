@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { deriveSemanticActions } from "@/lib/trace-semantics";
@@ -230,6 +230,41 @@ export type SessionTraceV2 = {
   stats: SessionTraceStats;
 };
 
+type CompactActionType = "page.navigation" | "tab.activated" | "ui.click" | `keyboard.${string}`;
+
+type CompactTraceAction = {
+  t: number;
+  type: CompactActionType;
+  tabId: number;
+  urlRef: string | null;
+  trigger?: PageNavigationEvent["details"]["trigger"];
+  selector?: string;
+  button?: number;
+  x?: number;
+  y?: number;
+  textSnippet?: string;
+  count?: number;
+};
+
+type SessionTraceV3 = {
+  version: "3.0";
+  sessionId: string;
+  startedAt: string;
+  completedAt: string;
+  urlTable: Record<string, string>;
+  actions: CompactTraceAction[];
+  stats?: {
+    inputEventCount: number;
+    keptEventCount: number;
+    storedActionCount: number;
+    dedupedClickCount: number;
+  };
+};
+
+type PersistedProcessPayload = Omit<ProcessPayload, "trace"> & {
+  trace: SessionTraceV3 | null;
+};
+
 export type ProcessActivity = {
   type: string;
   action: string;
@@ -249,21 +284,31 @@ export type ProcessPayload = {
   startedAt: string;
   completedAt: string;
   note: string;
-  video: {
-    mimeType: string;
-    base64: string;
-  } | null;
+  video: ProcessVideo | null;
   activities: ProcessActivity[];
   trace: SessionTraceV2 | null;
 };
 
+export type ProcessVideo = {
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+};
+
+export type ProcessVideoInput = {
+  mimeType: string;
+  bytes: Uint8Array;
+};
+
 const STORE_DIR = path.join(process.cwd(), ".process-store");
+const VIDEO_DIR = path.join(STORE_DIR, "videos");
 const PROCESS_FILE_SUFFIX = ".json";
 const MAX_ACTIVITY_COUNT = 5000;
 const MAX_RAW_EVENTS = 15000;
 const MAX_SEMANTIC_ACTIONS = 2000;
 const MAX_TEXT_LENGTH = 240;
 const MAX_DETAILS_PER_ACTIVITY = 20;
+const CLICK_DEDUPE_WINDOW_MS = 250;
 
 function getProcessFilePath(id: string) {
   return path.join(STORE_DIR, `${id}${PROCESS_FILE_SUFFIX}`);
@@ -273,10 +318,60 @@ async function ensureStoreDir() {
   await mkdir(STORE_DIR, { recursive: true });
 }
 
+async function ensureVideoDir() {
+  await ensureStoreDir();
+  await mkdir(VIDEO_DIR, { recursive: true });
+}
+
+function extensionFromMimeType(mimeType: string) {
+  const normalized = mimeType.toLowerCase();
+  if (normalized.includes("mp4")) return "mp4";
+  if (normalized.includes("ogg")) return "ogv";
+  return "webm";
+}
+
+function getVideoFileName(id: string, mimeType: string) {
+  const extension = extensionFromMimeType(mimeType);
+  return `${id}.${extension}`;
+}
+
+function getVideoFilePath(fileName: string) {
+  return path.join(VIDEO_DIR, path.basename(fileName));
+}
+
+async function writeProcessVideoFile(id: string, video: ProcessVideoInput): Promise<ProcessVideo> {
+  await ensureVideoDir();
+  const mimeType = normalizeText(video.mimeType, "video/webm", 120);
+  const bytes = Buffer.from(video.bytes);
+  const fileName = getVideoFileName(id, mimeType);
+  const filePath = getVideoFilePath(fileName);
+  await writeFile(filePath, bytes);
+  return {
+    mimeType,
+    fileName,
+    sizeBytes: bytes.byteLength,
+  };
+}
+
+async function deleteVideoFile(fileName: string) {
+  const safeFileName = path.basename(fileName);
+  if (!safeFileName) return;
+  const filePath = getVideoFilePath(safeFileName);
+  try {
+    await unlink(filePath);
+  } catch {
+    // best effort cleanup
+  }
+}
+
 export async function saveProcessResult(id: string, payload: ProcessPayload) {
   await ensureStoreDir();
   const filePath = getProcessFilePath(id);
-  await writeFile(filePath, JSON.stringify(payload), "utf8");
+  const persistedPayload: PersistedProcessPayload = {
+    ...payload,
+    trace: payload.trace ? compactTraceForStorage(payload.trace) : null,
+  };
+  await writeFile(filePath, JSON.stringify(persistedPayload), "utf8");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -418,6 +513,7 @@ function normalizeTraceType(value: unknown): TraceEventType {
 
   if (raw === "click") return "ui.click";
   if (raw === "keydown") return "ui.keydown";
+  if (raw.startsWith("keyboard.")) return "ui.keydown";
   if (raw === "input") return "ui.input";
   if (raw === "change") return "ui.change";
   if (raw === "submit") return "ui.submit";
@@ -712,6 +808,296 @@ export function buildTraceStats(rawEvents: TraceEvent[]): SessionTraceStats {
   };
 }
 
+function normalizeNavigationTrigger(value: unknown): PageNavigationEvent["details"]["trigger"] {
+  const trigger = normalizeText(value, "load").toLowerCase();
+  if (trigger === "history" || trigger === "hashchange" || trigger === "tab-update") {
+    return trigger;
+  }
+  return "load";
+}
+
+function normalizeCompactActionType(value: unknown): CompactActionType | null {
+  const type = normalizeText(value, "").toLowerCase();
+  if (type === "page.navigation" || type === "tab.activated" || type === "ui.click") {
+    return type;
+  }
+  if (type === "ui.keydown") return "keyboard.keydown";
+  if (type.startsWith("keyboard.")) return type as CompactActionType;
+  return null;
+}
+
+function normalizeUrlTable(input: unknown) {
+  if (!isRecord(input)) return {};
+  const table: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input)) {
+    const ref = normalizeText(key, "", 40);
+    const url = normalizeNullableText(value, 2000);
+    if (!ref || !url) continue;
+    table[ref] = url;
+  }
+  return table;
+}
+
+function compactTraceForStorage(trace: SessionTraceV2): SessionTraceV3 {
+  const urlTable: Record<string, string> = {};
+  const urlToRef = new Map<string, string>();
+  let nextUrlIndex = 1;
+
+  const toUrlRef = (urlValue: string | null) => {
+    const url = normalizeNullableText(urlValue, 2000);
+    if (!url) return null;
+    const existing = urlToRef.get(url);
+    if (existing) return existing;
+    const ref = `u${nextUrlIndex++}`;
+    urlToRef.set(url, ref);
+    urlTable[ref] = url;
+    return ref;
+  };
+
+  const kept: CompactTraceAction[] = [];
+  let keptEventCount = 0;
+  let dedupedClickCount = 0;
+
+  for (const event of trace.rawEvents) {
+    const t = Math.max(0, Math.trunc(event.elapsedMs));
+    const tabId = Math.trunc(event.tabId);
+
+    if (event.type === "page.navigation") {
+      const navUrl =
+        typeof event.details.toUrl === "string" && event.details.toUrl ? event.details.toUrl : event.url;
+      const action: CompactTraceAction = {
+        t,
+        type: "page.navigation",
+        tabId,
+        urlRef: toUrlRef(navUrl),
+      };
+      const trigger = normalizeNavigationTrigger(event.details.trigger);
+      if (trigger !== "load") {
+        action.trigger = trigger;
+      }
+      kept.push(action);
+      keptEventCount += 1;
+      continue;
+    }
+
+    if (event.type === "tab.activated") {
+      kept.push({
+        t,
+        type: "tab.activated",
+        tabId,
+        urlRef: toUrlRef(event.url),
+      });
+      keptEventCount += 1;
+      continue;
+    }
+
+    if (event.type === "ui.keydown") {
+      kept.push({
+        t,
+        type: "keyboard.keydown",
+        tabId,
+        urlRef: toUrlRef(event.url),
+      });
+      keptEventCount += 1;
+      continue;
+    }
+
+    if (event.type !== "ui.click") {
+      continue;
+    }
+
+    const action: CompactTraceAction = {
+      t,
+      type: "ui.click",
+      tabId,
+      urlRef: toUrlRef(event.url),
+    };
+
+    const selector = normalizeNullableText(event.selector, 500);
+    if (selector) action.selector = selector;
+
+    const button = normalizeFiniteNumber(event.details.button);
+    if (button !== null) action.button = Math.trunc(button);
+
+    const x = normalizeFiniteNumber(event.details.x);
+    if (x !== null) action.x = Math.trunc(x);
+
+    const y = normalizeFiniteNumber(event.details.y);
+    if (y !== null) action.y = Math.trunc(y);
+
+    const textSnippet = normalizeNullableText(event.details.textSnippet, 240);
+    if (textSnippet) action.textSnippet = textSnippet;
+
+    const previous = kept[kept.length - 1];
+    if (
+      previous &&
+      previous.type === "ui.click" &&
+      previous.tabId === action.tabId &&
+      previous.urlRef === action.urlRef &&
+      (previous.selector || null) === (action.selector || null) &&
+      Math.abs(action.t - previous.t) <= CLICK_DEDUPE_WINDOW_MS
+    ) {
+      previous.count = Math.max(1, Math.trunc(previous.count ?? 1)) + 1;
+      dedupedClickCount += 1;
+      keptEventCount += 1;
+      continue;
+    }
+
+    kept.push(action);
+    keptEventCount += 1;
+  }
+
+  return {
+    version: "3.0",
+    sessionId: trace.sessionId,
+    startedAt: trace.startedAt,
+    completedAt: trace.completedAt,
+    urlTable,
+    actions: kept,
+    stats: {
+      inputEventCount: trace.rawEvents.length,
+      keptEventCount,
+      storedActionCount: kept.length,
+      dedupedClickCount,
+    },
+  };
+}
+
+function inflateRawEventsFromCompactTrace(
+  input: SessionTraceV3,
+  options: { sessionId: string; defaultTabId: number; startedAt: string }
+): TraceEvent[] {
+  const actions = Array.isArray(input.actions) ? input.actions : [];
+  const urlTable = normalizeUrlTable(input.urlTable);
+  const startedAtMs = Date.parse(options.startedAt);
+  const fallbackStartedAtMs = Number.isFinite(startedAtMs) ? startedAtMs : Date.parse(new Date().toISOString());
+
+  const rawEvents: TraceEvent[] = [];
+  for (const entry of actions) {
+    if (rawEvents.length >= MAX_RAW_EVENTS) break;
+    if (!isRecord(entry)) continue;
+
+    const type = normalizeCompactActionType(entry.type);
+    if (!type) continue;
+
+    const elapsedMs = Math.max(0, normalizeInteger(entry.t, 0));
+    const tabId = normalizeTabId(entry.tabId, options.defaultTabId);
+    const urlRef = normalizeNullableText(entry.urlRef, 40);
+    const url = urlRef && urlTable[urlRef] ? urlTable[urlRef] : null;
+    const timestamp = new Date(fallbackStartedAtMs + elapsedMs).toISOString();
+    const eventId = `${options.sessionId}-action-${rawEvents.length}`;
+    const selector = type === "ui.click" ? normalizeNullableText(entry.selector, 500) : null;
+
+    if (type === "page.navigation") {
+      rawEvents.push({
+        eventId,
+        sessionId: options.sessionId,
+        type: "page.navigation",
+        timestamp,
+        elapsedMs,
+        tabId,
+        url,
+        pageTitle: null,
+        area: "unknown",
+        target: null,
+        selector: null,
+        label: null,
+        details: {
+          fromUrl: null,
+          toUrl: url,
+          trigger: normalizeNavigationTrigger(entry.trigger),
+        },
+      });
+      continue;
+    }
+
+    if (type === "tab.activated") {
+      rawEvents.push({
+        eventId,
+        sessionId: options.sessionId,
+        type: "tab.activated",
+        timestamp,
+        elapsedMs,
+        tabId,
+        url,
+        pageTitle: null,
+        area: "navigation",
+        target: null,
+        selector: null,
+        label: null,
+        details: {
+          windowId: null,
+          previousTabId: null,
+          source: null,
+          contextConfidence: null,
+        },
+      });
+      continue;
+    }
+
+    if (type === "ui.click") {
+      rawEvents.push({
+        eventId,
+        sessionId: options.sessionId,
+        type: "ui.click",
+        timestamp,
+        elapsedMs,
+        tabId,
+        url,
+        pageTitle: null,
+        area: "unknown",
+        target: null,
+        selector,
+        label: null,
+        details: {
+          button: normalizeFiniteNumber(entry.button),
+          x: normalizeFiniteNumber(entry.x),
+          y: normalizeFiniteNumber(entry.y),
+          role: null,
+          isButton: false,
+          isLink: false,
+          tagName: null,
+          inputType: null,
+          testId: null,
+          nameAttr: null,
+          hasAriaLabel: false,
+          hrefPath: null,
+          textSnippet: normalizeNullableText(entry.textSnippet, 240),
+          isContentEditable: false,
+          targetFingerprint: null,
+        },
+      });
+      continue;
+    }
+
+    rawEvents.push({
+      eventId,
+      sessionId: options.sessionId,
+      type: "ui.keydown",
+      timestamp,
+      elapsedMs,
+      tabId,
+      url,
+      pageTitle: null,
+      area: "unknown",
+      target: null,
+      selector: null,
+      label: null,
+      details: {
+        code: null,
+        keyClass: "unknown",
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        metaKey: false,
+        sensitive: false,
+      },
+    });
+  }
+
+  return rawEvents;
+}
+
 export function normalizeTraceV2(
   input: unknown,
   options?: {
@@ -731,11 +1117,18 @@ export function normalizeTraceV2(
     120
   );
 
-  const rawEvents = normalizeRawEvents(input.rawEvents, {
-    sessionId,
-    defaultTabId: options?.defaultTabId ?? -1,
-    startedAt,
-  });
+  const isCompactTrace = Array.isArray(input.actions) && isRecord(input.urlTable);
+  const rawEvents = isCompactTrace
+    ? inflateRawEventsFromCompactTrace(input as SessionTraceV3, {
+        sessionId,
+        defaultTabId: options?.defaultTabId ?? -1,
+        startedAt,
+      })
+    : normalizeRawEvents(input.rawEvents, {
+        sessionId,
+        defaultTabId: options?.defaultTabId ?? -1,
+        startedAt,
+      });
 
   let semanticActions = normalizeSemanticActions(input.semanticActions);
   if (semanticActions.length === 0 && rawEvents.length > 0) {
@@ -781,10 +1174,12 @@ function mapLegacyActivityType(type: string): TraceEventType {
   const normalized = type.toLowerCase();
   if (normalized === "click") return "ui.click";
   if (normalized === "keydown") return "ui.keydown";
+  if (normalized === "keyboard.keydown") return "ui.keydown";
   if (normalized === "input") return "ui.input";
   if (normalized === "change") return "ui.change";
   if (normalized === "submit") return "ui.submit";
   if (normalized === "page.navigation") return "page.navigation";
+  if (normalized === "tab.activated") return "tab.activated";
   return "ui.unknown";
 }
 
@@ -838,12 +1233,14 @@ export function buildTraceFromLegacyActivities(
   };
 }
 
-function normalizeVideo(video: unknown): ProcessPayload["video"] {
+function normalizeVideoRef(video: unknown): ProcessVideo | null {
   if (!isRecord(video)) return null;
   const mimeType = normalizeText(video.mimeType, "");
-  const base64 = typeof video.base64 === "string" ? video.base64.trim() : "";
-  if (!mimeType || !base64) return null;
-  return { mimeType, base64 };
+  const fileName = normalizeText(video.fileName, "");
+  const sizeRaw = normalizeFiniteNumber(video.sizeBytes);
+  const sizeBytes = sizeRaw === null ? null : Math.max(0, Math.trunc(sizeRaw));
+  if (!mimeType || !fileName || sizeBytes === null) return null;
+  return { mimeType, fileName: path.basename(fileName), sizeBytes };
 }
 
 export async function getProcessResult(id: string) {
@@ -854,11 +1251,28 @@ export async function getProcessResult(id: string) {
 
     const sourceTabIdRaw = normalizeFiniteNumber(parsed.sourceTabId);
     const sourceTabId = sourceTabIdRaw === null ? null : Math.trunc(sourceTabIdRaw);
+    const traceRecord = isRecord(parsed.trace) ? parsed.trace : null;
+    const traceWasCompact = Boolean(
+      traceRecord && Array.isArray(traceRecord.actions) && isRecord(traceRecord.urlTable)
+    );
 
     const startedAtInput = normalizeIsoTimestamp(parsed.startedAt, new Date(0).toISOString());
     const completedAtInput = normalizeIsoTimestamp(parsed.completedAt, startedAtInput);
     const note = normalizeText(parsed.note, "");
-    const video = normalizeVideo(parsed.video);
+    let migratedLegacyVideo = false;
+    let video = normalizeVideoRef(parsed.video);
+    if (!video && isRecord(parsed.video)) {
+      const mimeType = normalizeText(parsed.video.mimeType, "");
+      const legacyBase64Raw = parsed.video["base64"];
+      const legacyBase64 = typeof legacyBase64Raw === "string" ? legacyBase64Raw.trim() : "";
+      if (mimeType && legacyBase64) {
+        const bytes = Buffer.from(legacyBase64, "base64");
+        if (bytes.byteLength > 0) {
+          video = await writeProcessVideoFile(id, { mimeType, bytes });
+          migratedLegacyVideo = true;
+        }
+      }
+    }
 
     let activities = normalizeActivities(parsed.activities);
     let trace = normalizeTraceV2(parsed.trace, {
@@ -882,7 +1296,7 @@ export async function getProcessResult(id: string) {
     const startedAt = trace?.startedAt ?? startedAtInput;
     const completedAt = trace?.completedAt ?? completedAtInput;
 
-    return {
+    const normalizedPayload = {
       sourceTabId,
       startedAt,
       completedAt,
@@ -891,14 +1305,48 @@ export async function getProcessResult(id: string) {
       activities,
       trace: trace ?? null,
     } satisfies ProcessPayload;
+    const migratedLegacyTrace = Boolean(trace && !traceWasCompact);
+    if (migratedLegacyVideo || migratedLegacyTrace) {
+      await saveProcessResult(id, normalizedPayload);
+    }
+    return normalizedPayload;
   } catch {
     return null;
   }
 }
 
-export async function saveProcessVideo(id: string, video: ProcessPayload["video"]) {
+export async function saveProcessVideo(id: string, video: ProcessVideoInput | null) {
   const current = await getProcessResult(id);
   if (!current) return false;
-  await saveProcessResult(id, { ...current, video });
+  if (!video) {
+    if (current.video?.fileName) {
+      await deleteVideoFile(current.video.fileName);
+    }
+    await saveProcessResult(id, { ...current, video: null });
+    return true;
+  }
+  const nextVideo = await writeProcessVideoFile(id, {
+    mimeType: video.mimeType,
+    bytes: video.bytes,
+  });
+  if (current.video?.fileName && current.video.fileName !== nextVideo.fileName) {
+    await deleteVideoFile(current.video.fileName);
+  }
+  await saveProcessResult(id, { ...current, video: nextVideo });
   return true;
+}
+
+export async function getProcessVideoData(id: string) {
+  const payload = await getProcessResult(id);
+  if (!payload?.video) return null;
+  const filePath = getVideoFilePath(payload.video.fileName);
+  try {
+    const bytes = await readFile(filePath);
+    return {
+      mimeType: payload.video.mimeType || "video/webm",
+      bytes,
+    };
+  } catch {
+    return null;
+  }
 }
