@@ -128,7 +128,7 @@ describe("planGeneratedWorkflow", () => {
 
     expect(model.status).toBe("not_configured");
     expect(model.nodes.length).toBeGreaterThan(0);
-    expect(model.nodes[0]?.title).toBe("Navigate");
+    expect(model.nodes[0]?.title).toBe("Open docs");
   });
 
   it("produces edges linking sequential nodes", async () => {
@@ -183,5 +183,82 @@ describe("planGeneratedWorkflow", () => {
     const loopNode = model.nodes.find((node) => node.nodeType === "loop_for_each");
     expect(loopNode).toBeUndefined();
     expect(model.edges.every((edge) => edge.kind === "sequence")).toBe(true);
+  });
+
+  it("drops browser-mechanics noise from fallback planning signals", async () => {
+    const payload: ProcessPayload = {
+      sourceTabId: null,
+      startedAt: "2026-02-15T11:30:58.334Z",
+      completedAt: "2026-02-15T11:32:00.700Z",
+      note: "plants-to-sheets",
+      video: null,
+      activities: [],
+      trace: null,
+      aiSteps: [
+        {
+          kind: "Search",
+          title: "Switch to Google Search tab",
+          description: 'Clicked on "Google Chrome Tab" at "www.google.com/".',
+        },
+        {
+          kind: "Search",
+          title: "Type search query",
+          description: 'Typed on "Google Search Bar" at "www.google.com/".',
+        },
+        {
+          kind: "Search",
+          title: "Select search suggestion",
+          description: 'Clicked on "Autocomplete suggestion \'plants in africa\'" at "www.google.com/".',
+        },
+        {
+          kind: "Click",
+          title: "Create new spreadsheet",
+          description: 'Clicked on "Blank spreadsheet button" at "docs.google.com/spreadsheets/u/0/".',
+        },
+        {
+          kind: "Click",
+          title: "Close Gemini pop-up",
+          description: 'Clicked on "Close button (X)" at "docs.google.com/spreadsheets/d/...".',
+        },
+        {
+          kind: "Action",
+          title: "Copy plant name",
+          description: "Highlighted on \"Text 'ACER CAMPESTRE - HEDGING'\".",
+        },
+        {
+          kind: "Type",
+          title: "Paste plant name",
+          description: 'Pasted on "Cell A2" at "docs.google.com/spreadsheets/d/...".',
+        },
+        {
+          kind: "Click",
+          title: "Stop Recording",
+          description: 'Clicked on "Stop Recording Button" at "app.snappier.com/".',
+        },
+      ],
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: true,
+      }),
+    };
+
+    const previousGateway = process.env.AI_GATEWAY_API_KEY;
+    delete process.env.AI_GATEWAY_API_KEY;
+    try {
+      const model = await planGeneratedWorkflow({
+        processId: "process-noise",
+        payload,
+        fetchTools: async () => [],
+      });
+
+      const descriptions = model.nodes.map((node) => node.description.toLowerCase());
+      expect(descriptions.some((value) => value.includes("stop recording"))).toBe(false);
+      expect(descriptions.some((value) => value.includes("autocomplete suggestion"))).toBe(false);
+      expect(descriptions.some((value) => value.includes("close button"))).toBe(false);
+      expect(descriptions.some((value) => value.includes("blank spreadsheet"))).toBe(true);
+      expect(descriptions.some((value) => value.includes("acer campestre"))).toBe(true);
+    } finally {
+      process.env.AI_GATEWAY_API_KEY = previousGateway;
+    }
   });
 });

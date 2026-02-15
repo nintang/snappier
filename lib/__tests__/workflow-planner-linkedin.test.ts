@@ -95,7 +95,34 @@ describe("workflow planner: LinkedIn to Sheets real-world fixture", () => {
     ]);
     mocked.deriveToolkitSlugsFromUrls.mockResolvedValue(["linkedin", "googlesheets"]);
 
-    mocked.generateObject.mockResolvedValue({
+    mocked.generateObject
+      .mockResolvedValueOnce({
+        object: {
+          goal: "Collect LinkedIn prospects into Google Sheets.",
+          cleanedSteps: [
+            {
+              title: "Search LinkedIn prospects",
+              description: 'Search LinkedIn for "growth marketer new york".',
+              intent: "Find matching prospects.",
+            },
+            {
+              title: "Extract profile details",
+              description: "Capture name, headline, and profile URL for each result.",
+              intent: "Build row data for each prospect.",
+              repeatGroup: "prospects",
+            },
+            {
+              title: "Append lead row",
+              description: 'Append each prospect to sheet "Prospects".',
+              intent: "Store prospects in the spreadsheet.",
+              repeatGroup: "prospects",
+            },
+          ],
+          assumptions: ["Google Sheets destination already exists or will be created."],
+          droppedNoise: ["Tab switching between LinkedIn and Sheets."],
+        },
+      })
+      .mockResolvedValueOnce({
       object: {
         steps: [
           {
