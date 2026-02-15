@@ -16,11 +16,31 @@ export function RecordingComplete({
   hasVideo,
 }: RecordingCompleteProps) {
   const router = useRouter();
+  const [isStartingAnalysis, setIsStartingAnalysis] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
   const [isDiscarding, setIsDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
 
-  const handleProcessRecording = () => {
-    router.push(`/studio/${encodeURIComponent(processId)}`);
+  const handleProcessRecording = async () => {
+    if (isStartingAnalysis || isDiscarding) return;
+    setIsStartingAnalysis(true);
+    setStartError(null);
+
+    try {
+      const response = await fetch(`/api/process/${encodeURIComponent(processId)}/analysis`, {
+        method: "POST",
+      });
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        throw new Error(body?.error || `Failed to start analysis (${response.status})`);
+      }
+      router.push(`/studio/${encodeURIComponent(processId)}`);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to start Gemini analysis.";
+      setStartError(message);
+      setIsStartingAnalysis(false);
+    }
   };
 
   const handleRerecord = () => {
@@ -85,24 +105,29 @@ export function RecordingComplete({
           <button
             className={styles.ctaPrimary}
             onClick={handleProcessRecording}
-            disabled={isDiscarding}
+            disabled={isDiscarding || isStartingAnalysis}
           >
-            Process Recording
+            {isStartingAnalysis ? "Starting analysis..." : "Process Recording"}
           </button>
-          <button className={styles.ctaSecondary} onClick={handleRerecord} disabled={isDiscarding}>
+          <button
+            className={styles.ctaSecondary}
+            onClick={handleRerecord}
+            disabled={isDiscarding || isStartingAnalysis}
+          >
             <RotateCcw size={14} />
             <span>Re-record</span>
           </button>
           <button
             className={styles.ctaGhost}
             onClick={handleDiscard}
-            disabled={isDiscarding}
+            disabled={isDiscarding || isStartingAnalysis}
             aria-label={isDiscarding ? "Discarding recording" : "Discard recording"}
             title={isDiscarding ? "Discarding..." : "Discard recording"}
           >
             <Trash2 size={18} />
           </button>
         </div>
+        {startError && <p className={styles.errorText}>{startError}</p>}
         {discardError && <p className={styles.errorText}>{discardError}</p>}
       </section>
     </div>

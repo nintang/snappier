@@ -229,6 +229,8 @@
   font-size: 13px;
   color: var(--color-stone-700);
   line-height: 1.5;
+  overflow: visible;
+  padding-left: 2px;
 }
 
 .rawDetails {

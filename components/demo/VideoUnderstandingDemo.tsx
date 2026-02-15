@@ -11,6 +11,12 @@ type VideoStep = {
   ui_action: string;
   target: string;
   evidence: string;
+  start_timestamp?: string;
+  end_timestamp?: string;
+  startMs?: number | null;
+  endMs?: number | null;
+  confidence?: number | null;
+  page_url?: string | null;
 };
 
 type AnalyzeResponse = {
@@ -102,12 +108,9 @@ export function VideoUnderstandingDemo() {
       <main className={styles.main}>
         <section className={styles.intro}>
           <p className={styles.kicker}>Standalone Demo</p>
-          <h1 className={styles.title}>Gemini Video Understanding</h1>
+          <h1 className={styles.title}>Video Understanding</h1>
           <p className={styles.subtitle}>
             Upload a Chrome recording and get a step-by-step breakdown of user actions.
-          </p>
-          <p className={styles.tip}>
-            Requires <code>GEMINI_API_KEY</code> in your app environment.
           </p>
         </section>
 
@@ -161,7 +164,6 @@ export function VideoUnderstandingDemo() {
           <section className={styles.results}>
             <div className={styles.resultsHeader}>
               <h2 className={styles.resultsTitle}>Detected Steps</h2>
-              {result.model && <span className={styles.badge}>{result.model}</span>}
             </div>
 
             <ol className={styles.stepList}>
@@ -181,6 +183,23 @@ export function VideoUnderstandingDemo() {
                   </p>
                   <p>
                     <strong>Evidence:</strong> {step.evidence || "N/A"}
+                  </p>
+                  <p>
+                    <strong>Time:</strong>{" "}
+                    {step.start_timestamp || step.end_timestamp
+                      ? `${step.start_timestamp || "?"}${step.end_timestamp ? ` → ${step.end_timestamp}` : ""}`
+                      : typeof step.startMs === "number"
+                        ? `${(step.startMs / 1000).toFixed(1)}s`
+                        : "N/A"}
+                  </p>
+                  <p>
+                    <strong>Confidence:</strong>{" "}
+                    {typeof step.confidence === "number"
+                      ? `${Math.round(step.confidence * 100)}%`
+                      : "N/A"}
+                  </p>
+                  <p>
+                    <strong>Page URL:</strong> {step.page_url || "N/A"}
                   </p>
                 </li>
               ))}
