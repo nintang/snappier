@@ -61,3 +61,71 @@ export async function POST(_: Request, context: Params) {
     );
   }
 }
+
+type NodeUpdateBody = {
+  nodeId: string;
+  updates: {
+    defaults?: Record<string, unknown>;
+    control?: {
+      sourceExpression?: string | null;
+      itemAlias?: string | null;
+      conditionExpression?: string | null;
+      maxIterations?: number | null;
+    };
+  };
+};
+
+export async function PATCH(request: Request, context: Params) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { id } = await context.params;
+  const existing = await getGeneratedWorkflowDraft(id);
+  if (!existing) {
+    return NextResponse.json({ error: "No generated workflow found" }, { status: 404 });
+  }
+
+  const body = (await request.json()) as NodeUpdateBody;
+  if (!body.nodeId || !body.updates) {
+    return NextResponse.json({ error: "nodeId and updates are required" }, { status: 400 });
+  }
+
+  const nodeIndex = existing.nodes.findIndex((n) => n.id === body.nodeId);
+  if (nodeIndex === -1) {
+    return NextResponse.json({ error: "Node not found" }, { status: 404 });
+  }
+
+  const node = { ...existing.nodes[nodeIndex] };
+  if (body.updates.defaults) {
+    node.defaults = { ...node.defaults, ...body.updates.defaults };
+    node.unresolvedInputs = node.requiredInputs.filter(
+      (key) =>
+        node.defaults[key] === undefined ||
+        node.defaults[key] === null ||
+        node.defaults[key] === ""
+    );
+  }
+  if (body.updates.control && node.control) {
+    node.control = { ...node.control, ...body.updates.control };
+  }
+
+  const updatedNodes = [...existing.nodes];
+  updatedNodes[nodeIndex] = node;
+
+  const updatedWorkflow = {
+    ...existing,
+    nodes: updatedNodes,
+    unresolvedVariables: Array.from(
+      new Set(
+        updatedNodes.flatMap((n) =>
+          n.unresolvedInputs.map((i) => `${n.id}.${i}`)
+        )
+      )
+    ),
+  };
+
+  await saveGeneratedWorkflowDraft(id, updatedWorkflow);
+  return NextResponse.json({ ok: true, workflow: updatedWorkflow });
+}

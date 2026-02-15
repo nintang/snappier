@@ -64,6 +64,7 @@ function buildNodes(steps: StepData[], saved: Record<string, { x: number; y: num
       description: step.description,
       index: i,
       toolId: step.toolId ?? null,
+      toolLogo: step.toolLogo ?? null,
       nodeType: step.nodeType ?? "action",
     },
   }));

@@ -42,6 +42,7 @@ export type GeneratedWorkflowNode = {
   title: string;
   description: string;
   toolId: string | null;
+  toolLogo: string | null;
   actionId: string | null;
   defaults: Record<string, unknown>;
   requiredInputs: string[];

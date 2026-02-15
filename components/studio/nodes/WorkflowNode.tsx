@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import Image from "next/image";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
@@ -16,7 +16,6 @@ import {
   Flag,
   CircleStop,
 } from "lucide-react";
-import { buildLogoDevImageUrl, getLogoDevLookup } from "@/lib/logo-dev";
 import styles from "./WorkflowNode.module.css";
 
 type WorkflowNodeData = {
@@ -24,6 +23,7 @@ type WorkflowNodeData = {
   description: string;
   index: number;
   toolId?: string | null;
+  toolLogo?: string | null;
   nodeType?: string | null;
 };
 
@@ -57,22 +57,8 @@ export function WorkflowNode({ data }: NodeProps & { data: WorkflowNodeData }) {
   const config = KIND_CONFIG[kindForDisplay] ?? KIND_CONFIG.Navigate;
   const Icon = config.icon;
   const [logoFailed, setLogoFailed] = useState(false);
-  const logoLookup = useMemo(() => getLogoDevLookup({ toolId: data.toolId, kind: data.kind }), [
-    data.kind,
-    data.toolId,
-  ]);
-  const logoUrl = useMemo(() => {
-    if (!logoLookup) return null;
-    return buildLogoDevImageUrl(logoLookup, {
-      token: process.env.NEXT_PUBLIC_LOGO_DEV_TOKEN,
-      size: 64,
-    });
-  }, [logoLookup]);
 
-  useEffect(() => {
-    setLogoFailed(false);
-  }, [logoUrl]);
-
+  const logoUrl = data.toolLogo || null;
   const showLogo = Boolean(logoUrl) && !logoFailed;
 
   return (
@@ -88,11 +74,11 @@ export function WorkflowNode({ data }: NodeProps & { data: WorkflowNodeData }) {
         {showLogo ? (
           <Image
             className={styles.logoImage}
-            src={logoUrl ?? ""}
-            alt={`${data.kind} logo`}
+            src={logoUrl!}
+            alt={`${data.toolId ?? data.kind} logo`}
             width={20}
             height={20}
-            loading="lazy"
+            unoptimized
             onError={() => setLogoFailed(true)}
           />
         ) : (

@@ -6,7 +6,7 @@ import {
   buildWorkflowSteps,
   type WorkflowStep,
 } from "@/lib/process-presenter";
-import { deriveToolkitSlugsFromUrls, getToolkitCatalogForLLM, detectToolsForProcess } from "@/lib/tools";
+import { deriveToolkitSlugsFromUrls, getToolkitCatalogForLLM, detectToolsForProcess, getToolkits } from "@/lib/tools";
 import type { ProcessPayload, ProcessActivity } from "@/lib/process-store";
 import {
   validateGeneratedWorkflowModel,
@@ -431,8 +431,8 @@ Given the user's recorded browser steps and a catalog of available API toolkits,
 
 Rules:
 - Pick 2-6 toolkits max.
-- If the user searched on Google/Bing/etc., include web search toolkits (e.g. tavily, firecrawl, exa).
-- If the user read/copied content from a webpage, include web extraction toolkits (e.g. tavily, firecrawl).
+- If the user searched on Google/Bing/etc. or visited any webpage to find information, ALWAYS include "tavily" as a toolkit. Tavily is the preferred toolkit for all web search and webpage content extraction.
+- If the user read/copied content from a webpage, ALWAYS include "tavily". Tavily can both search the web and extract content from URLs.
 - If the user wrote to Google Docs/Sheets/Slides, include the corresponding Google toolkit.
 - If the user interacted with a specific service (LinkedIn, Slack, Gmail, etc.), include that toolkit.
 - Only return slugs that exist in the provided catalog.`,
@@ -767,6 +767,7 @@ function buildLoopAwareGraph(args: {
     title: "For each item",
     description: "Repeat this block for each item in a list.",
     toolId: null,
+    toolLogo: null,
     actionId: null,
     defaults: {},
     requiredInputs: ["items"],
@@ -788,6 +789,7 @@ function buildLoopAwareGraph(args: {
       title: "End",
       description: "Workflow complete.",
       toolId: null,
+      toolLogo: null,
       actionId: null,
       defaults: {},
       requiredInputs: [],
@@ -1068,9 +1070,9 @@ Rules:
 
 Common action-to-tool mapping hints (do not hardcode specific actions):
 - Treat browser mechanics like "new tab", "address bar typing", "back", "highlight/select", and raw click navigation as intent context, not standalone API steps, unless a real API action exists.
-- For search intent, prioritize tools whose names/descriptions indicate query/search capability.
-- For web content retrieval intent, prioritize tools whose names/descriptions indicate fetch/scrape/extract/read-page capability.
-- If multiple tools can satisfy web search/content retrieval, prefer Tavily toolkit actions when available in the provided catalog.
+- For ANY search intent (Google, Bing, or any web search), ALWAYS use Tavily toolkit actions (e.g. TAVILY_TAVILY_SEARCH) when available in the catalog. Tavily is the preferred tool for all web search.
+- For ANY web content retrieval or page reading intent, ALWAYS use Tavily toolkit actions (e.g. TAVILY_TAVILY_EXTRACT) when available in the catalog. Tavily is the preferred tool for extracting content from URLs.
+- Only fall back to other search/scrape tools (firecrawl, exa, serpapi) if Tavily is NOT in the catalog.
 - For document writing intent, prioritize tools whose names/descriptions indicate create/update/insert text in documents.
 - For spreadsheet writing intent, prioritize tools whose names/descriptions indicate add row/update cell/create sheet/table behavior.
 - Only choose tools that actually exist in the provided catalog. If no suitable tool exists, return toolIndex -1.
@@ -1152,6 +1154,7 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
         title: planned.title,
         description: planned.description,
         toolId: null,
+        toolLogo: null,
         actionId: null,
         defaults: planned.inputs,
         requiredInputs: ["tool_selection"],
@@ -1215,12 +1218,28 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       title: planned.title,
       description: planned.description,
       toolId: selectedTool.toolkitSlug,
+      toolLogo: null,
       actionId: selectedTool.slug,
       defaults,
       requiredInputs: required,
       unresolvedInputs,
     });
     loopGroups.push(planned.loopGroup ?? null);
+  }
+
+  // Populate toolLogo from cached Composio toolkit metadata
+  try {
+    const cachedToolkits = await getToolkits();
+    const logoBySlug = new Map(
+      cachedToolkits.filter((t) => t.logo).map((t) => [t.slug, t.logo])
+    );
+    for (const node of nodes) {
+      if (node.toolId && logoBySlug.has(node.toolId)) {
+        node.toolLogo = logoBySlug.get(node.toolId) ?? null;
+      }
+    }
+  } catch {
+    // Toolkit cache miss is non-fatal; logos stay null
   }
 
   const loopAwareGraph = buildLoopAwareGraph({
