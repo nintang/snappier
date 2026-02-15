@@ -321,6 +321,8 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
     }
 
     if (event.type === "page.navigation") {
+      // Skip initial tab snapshots — pre-existing tabs at recording start
+      if (event.details.trigger === "initial_snapshot") continue;
       const toPath = toPathname(eventUrl);
       const description = toPath ? `Navigated to ${toPath}` : "Navigated to a new page";
       actions.push(

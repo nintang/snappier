@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  buildDeterministicPlan,
+  normalizeDeterministicPlan,
+  type DeterministicPlan,
+} from "@/lib/deterministic-plan";
 import { deriveSemanticActions } from "@/lib/trace-semantics";
 
 export type TracePrimitive = string | number | boolean | null;
@@ -68,6 +73,7 @@ export type UiClickEvent = TraceEventCommon & {
     textSnippet?: string | null;
     isContentEditable?: boolean;
     targetFingerprint?: string | null;
+    selectorHint?: string | null;
     areaSource?: EventAreaSource;
   };
 };
@@ -76,12 +82,14 @@ export type UiKeyEvent = TraceEventCommon & {
   type: "ui.keydown";
   details: {
     code: string | null;
+    key?: string | null;
     keyClass: KeyClass;
     ctrlKey: boolean;
     altKey: boolean;
     shiftKey: boolean;
     metaKey: boolean;
     sensitive: boolean;
+    selectorHint?: string | null;
     areaSource?: EventAreaSource;
   };
 };
@@ -91,7 +99,11 @@ export type UiInputEvent = TraceEventCommon & {
   details: {
     inputType: string | null;
     valueLength: number | null;
+    value?: string | null;
+    selectionStart?: number | null;
+    selectionEnd?: number | null;
     sensitive: boolean;
+    selectorHint?: string | null;
     areaSource?: EventAreaSource;
   };
 };
@@ -100,7 +112,11 @@ export type UiChangeEvent = TraceEventCommon & {
   type: "ui.change";
   details: {
     valueLength: number | null;
+    value?: string | null;
+    selectionStart?: number | null;
+    selectionEnd?: number | null;
     sensitive: boolean;
+    selectorHint?: string | null;
     areaSource?: EventAreaSource;
   };
 };
@@ -118,7 +134,7 @@ export type PageNavigationEvent = TraceEventCommon & {
   details: {
     fromUrl: string | null;
     toUrl: string | null;
-    trigger: "history" | "hashchange" | "load" | "tab-update";
+    trigger: "history" | "hashchange" | "load" | "tab-update" | "initial_snapshot";
     areaSource?: EventAreaSource;
   };
 };
@@ -227,7 +243,9 @@ export type SessionTraceV2 = {
   completedAt: string;
   rawEvents: TraceEvent[];
   semanticActions: SemanticAction[];
+  deterministicPlan?: DeterministicPlan | null;
   stats: SessionTraceStats;
+  videoOffsetMs?: number;
 };
 
 type CompactActionType = "page.navigation" | "tab.activated" | "ui.click" | `keyboard.${string}`;
@@ -244,6 +262,13 @@ type CompactTraceAction = {
   y?: number;
   textSnippet?: string;
   count?: number;
+  key?: string;
+  code?: string;
+  keyClass?: KeyClass;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  metaKey?: boolean;
 };
 
 type SessionTraceV3 = {
@@ -253,12 +278,14 @@ type SessionTraceV3 = {
   completedAt: string;
   urlTable: Record<string, string>;
   actions: CompactTraceAction[];
+  deterministicPlan?: DeterministicPlan | null;
   stats?: {
     inputEventCount: number;
     keptEventCount: number;
     storedActionCount: number;
     dedupedClickCount: number;
   };
+  videoOffsetMs?: number;
 };
 
 type PersistedProcessPayload = Omit<ProcessPayload, "trace"> & {
@@ -279,6 +306,12 @@ export type ProcessActivity = {
   details: Record<string, TracePrimitive>;
 };
 
+export type AiWorkflowStep = {
+  kind: string;
+  title: string;
+  description: string;
+};
+
 export type ProcessPayload = {
   sourceTabId: number | null;
   startedAt: string;
@@ -287,6 +320,7 @@ export type ProcessPayload = {
   video: ProcessVideo | null;
   activities: ProcessActivity[];
   trace: SessionTraceV2 | null;
+  aiSteps: AiWorkflowStep[] | null;
 };
 
 export type ProcessVideo = {
@@ -307,6 +341,7 @@ const MAX_ACTIVITY_COUNT = 5000;
 const MAX_RAW_EVENTS = 15000;
 const MAX_SEMANTIC_ACTIONS = 2000;
 const MAX_TEXT_LENGTH = 240;
+const MAX_INPUT_VALUE_LENGTH = 4000;
 const MAX_DETAILS_PER_ACTIVITY = 20;
 const CLICK_DEDUPE_WINDOW_MS = 250;
 
@@ -372,6 +407,18 @@ export async function saveProcessResult(id: string, payload: ProcessPayload) {
     trace: payload.trace ? compactTraceForStorage(payload.trace) : null,
   };
   await writeFile(filePath, JSON.stringify(persistedPayload), "utf8");
+}
+
+export async function patchProcessAiSteps(id: string, aiSteps: AiWorkflowStep[]) {
+  const filePath = getProcessFilePath(id);
+  try {
+    const content = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    parsed.aiSteps = aiSteps;
+    await writeFile(filePath, JSON.stringify(parsed), "utf8");
+  } catch {
+    // best effort — process may have been deleted
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -540,7 +587,8 @@ function normalizeAreaSource(value: unknown): EventAreaSource | undefined {
 }
 
 function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
-  const input = normalizeDetails(details, 30);
+  const raw = isRecord(details) ? details : {};
+  const input = normalizeDetails(raw, 30);
   const areaSource = normalizeAreaSource(input.areaSource);
 
   if (type === "ui.click") {
@@ -560,6 +608,7 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
       textSnippet: normalizeNullableText(input.textSnippet, 240),
       isContentEditable: normalizeBoolean(input.isContentEditable),
       targetFingerprint: normalizeNullableText(input.targetFingerprint, 120),
+      selectorHint: normalizeNullableText(raw.selectorHint, 500),
       areaSource,
     };
   }
@@ -567,12 +616,14 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
   if (type === "ui.keydown") {
     return {
       code: normalizeNullableText(input.code),
+      key: normalizeNullableText(raw.key, 120),
       keyClass: normalizeKeyClass(input.keyClass),
       ctrlKey: normalizeBoolean(input.ctrlKey),
       altKey: normalizeBoolean(input.altKey),
       shiftKey: normalizeBoolean(input.shiftKey),
       metaKey: normalizeBoolean(input.metaKey),
       sensitive: normalizeBoolean(input.sensitive),
+      selectorHint: normalizeNullableText(raw.selectorHint, 500),
       areaSource,
     };
   }
@@ -581,7 +632,11 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
     return {
       inputType: normalizeNullableText(input.inputType),
       valueLength: normalizeFiniteNumber(input.valueLength),
+      value: normalizeNullableText(raw.value, MAX_INPUT_VALUE_LENGTH),
+      selectionStart: normalizeFiniteNumber(raw.selectionStart),
+      selectionEnd: normalizeFiniteNumber(raw.selectionEnd),
       sensitive: normalizeBoolean(input.sensitive),
+      selectorHint: normalizeNullableText(raw.selectorHint, 500),
       areaSource,
     };
   }
@@ -589,7 +644,11 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
   if (type === "ui.change") {
     return {
       valueLength: normalizeFiniteNumber(input.valueLength),
+      value: normalizeNullableText(raw.value, MAX_INPUT_VALUE_LENGTH),
+      selectionStart: normalizeFiniteNumber(raw.selectionStart),
+      selectionEnd: normalizeFiniteNumber(raw.selectionEnd),
       sensitive: normalizeBoolean(input.sensitive),
+      selectorHint: normalizeNullableText(raw.selectorHint, 500),
       areaSource,
     };
   }
@@ -604,7 +663,7 @@ function normalizeTraceEventDetails(type: TraceEventType, details: unknown) {
   if (type === "page.navigation") {
     const trigger = normalizeText(input.trigger, "load").toLowerCase();
     const normalizedTrigger =
-      trigger === "history" || trigger === "hashchange" || trigger === "tab-update"
+      trigger === "history" || trigger === "hashchange" || trigger === "tab-update" || trigger === "initial_snapshot"
         ? trigger
         : "load";
 
@@ -810,7 +869,7 @@ export function buildTraceStats(rawEvents: TraceEvent[]): SessionTraceStats {
 
 function normalizeNavigationTrigger(value: unknown): PageNavigationEvent["details"]["trigger"] {
   const trigger = normalizeText(value, "load").toLowerCase();
-  if (trigger === "history" || trigger === "hashchange" || trigger === "tab-update") {
+  if (trigger === "history" || trigger === "hashchange" || trigger === "tab-update" || trigger === "initial_snapshot") {
     return trigger;
   }
   return "load";
@@ -839,6 +898,7 @@ function normalizeUrlTable(input: unknown) {
 }
 
 function compactTraceForStorage(trace: SessionTraceV2): SessionTraceV3 {
+  const deterministicPlan = trace.deterministicPlan ?? buildDeterministicPlan(trace.rawEvents);
   const urlTable: Record<string, string> = {};
   const urlToRef = new Map<string, string>();
   let nextUrlIndex = 1;
@@ -892,12 +952,26 @@ function compactTraceForStorage(trace: SessionTraceV2): SessionTraceV3 {
     }
 
     if (event.type === "ui.keydown") {
-      kept.push({
+      const keyAction: CompactTraceAction = {
         t,
         type: "keyboard.keydown",
         tabId,
         urlRef: toUrlRef(event.url),
-      });
+      };
+      const keyVal = normalizeNullableText(event.details.code, 120)
+        || normalizeNullableText(event.details.key, 120);
+      if (keyVal) keyAction.key = keyVal;
+      const codeVal = normalizeNullableText(event.details.code, 120);
+      if (codeVal) keyAction.code = codeVal;
+      const kc = event.details.keyClass;
+      if (kc === "char" || kc === "control" || kc === "nav") keyAction.keyClass = kc;
+      if (event.details.ctrlKey) keyAction.ctrlKey = true;
+      if (event.details.altKey) keyAction.altKey = true;
+      if (event.details.shiftKey) keyAction.shiftKey = true;
+      if (event.details.metaKey) keyAction.metaKey = true;
+      const selectorHint = normalizeNullableText(event.details.selectorHint, 500);
+      if (selectorHint) keyAction.selector = selectorHint;
+      kept.push(keyAction);
       keptEventCount += 1;
       continue;
     }
@@ -954,12 +1028,14 @@ function compactTraceForStorage(trace: SessionTraceV2): SessionTraceV3 {
     completedAt: trace.completedAt,
     urlTable,
     actions: kept,
+    deterministicPlan,
     stats: {
       inputEventCount: trace.rawEvents.length,
       keptEventCount,
       storedActionCount: kept.length,
       dedupedClickCount,
     },
+    videoOffsetMs: trace.videoOffsetMs,
   };
 }
 
@@ -1081,16 +1157,18 @@ function inflateRawEventsFromCompactTrace(
       pageTitle: null,
       area: "unknown",
       target: null,
-      selector: null,
+      selector: normalizeNullableText(entry.selector, 500),
       label: null,
       details: {
-        code: null,
-        keyClass: "unknown",
-        ctrlKey: false,
-        altKey: false,
-        shiftKey: false,
-        metaKey: false,
+        code: normalizeNullableText(entry.code, 120),
+        key: normalizeNullableText(entry.key, 120),
+        keyClass: normalizeKeyClass(entry.keyClass),
+        ctrlKey: normalizeBoolean(entry.ctrlKey),
+        altKey: normalizeBoolean(entry.altKey),
+        shiftKey: normalizeBoolean(entry.shiftKey),
+        metaKey: normalizeBoolean(entry.metaKey),
         sensitive: false,
+        selectorHint: normalizeNullableText(entry.selector, 500),
       },
     });
   }
@@ -1134,6 +1212,14 @@ export function normalizeTraceV2(
   if (semanticActions.length === 0 && rawEvents.length > 0) {
     semanticActions = deriveSemanticActions(rawEvents).slice(0, MAX_SEMANTIC_ACTIONS);
   }
+  const deterministicPlan =
+    normalizeDeterministicPlan(input.deterministicPlan) ??
+    (rawEvents.length > 0 ? buildDeterministicPlan(rawEvents) : null);
+
+  const videoOffsetMs =
+    typeof input.videoOffsetMs === "number" && Number.isFinite(input.videoOffsetMs)
+      ? Math.max(0, Math.trunc(input.videoOffsetMs))
+      : 0;
 
   return {
     version: "2.0",
@@ -1142,15 +1228,28 @@ export function normalizeTraceV2(
     completedAt,
     rawEvents,
     semanticActions,
+    deterministicPlan,
     stats: buildTraceStats(rawEvents),
+    videoOffsetMs,
   };
 }
 
 export function activitiesFromRawEvents(rawEvents: TraceEvent[]): ProcessActivity[] {
   const activities: ProcessActivity[] = [];
+  // Track last DOM signature per tab to deduplicate heartbeat summaries
+  const lastDomSignatureByTab = new Map<number, string>();
 
   for (const event of rawEvents) {
     if (activities.length >= MAX_ACTIVITY_COUNT) break;
+
+    // Filter redundant heartbeat DOM summaries with unchanged signatures
+    if (event.type === "page.dom_summary") {
+      const sig = typeof event.details.domSignature === "string" ? event.details.domSignature : "";
+      const reason = event.details.changeReason;
+      const lastSig = lastDomSignatureByTab.get(event.tabId);
+      if (reason === "heartbeat" && sig === lastSig) continue;
+      lastDomSignatureByTab.set(event.tabId, sig);
+    }
 
     activities.push({
       type: event.type,
@@ -1229,6 +1328,7 @@ export function buildTraceFromLegacyActivities(
     completedAt,
     rawEvents,
     semanticActions,
+    deterministicPlan: buildDeterministicPlan(rawEvents),
     stats: buildTraceStats(rawEvents),
   };
 }
@@ -1251,9 +1351,14 @@ export async function getProcessResult(id: string) {
 
     const sourceTabIdRaw = normalizeFiniteNumber(parsed.sourceTabId);
     const sourceTabId = sourceTabIdRaw === null ? null : Math.trunc(sourceTabIdRaw);
-    const traceRecord = isRecord(parsed.trace) ? parsed.trace : null;
+    const traceRecord = isRecord(parsed.trace as unknown)
+      ? (parsed.trace as Record<string, unknown>)
+      : null;
     const traceWasCompact = Boolean(
-      traceRecord && Array.isArray(traceRecord.actions) && isRecord(traceRecord.urlTable)
+      traceRecord && Array.isArray(traceRecord["actions"]) && isRecord(traceRecord["urlTable"])
+    );
+    const traceHadDeterministicPlan = Boolean(
+      traceRecord && normalizeDeterministicPlan(traceRecord["deterministicPlan"])
     );
 
     const startedAtInput = normalizeIsoTimestamp(parsed.startedAt, new Date(0).toISOString());
@@ -1261,9 +1366,10 @@ export async function getProcessResult(id: string) {
     const note = normalizeText(parsed.note, "");
     let migratedLegacyVideo = false;
     let video = normalizeVideoRef(parsed.video);
-    if (!video && isRecord(parsed.video)) {
-      const mimeType = normalizeText(parsed.video.mimeType, "");
-      const legacyBase64Raw = parsed.video["base64"];
+    if (!video && isRecord(parsed.video as unknown)) {
+      const videoRecord = parsed.video as Record<string, unknown>;
+      const mimeType = normalizeText(videoRecord.mimeType, "");
+      const legacyBase64Raw = videoRecord["base64"];
       const legacyBase64 = typeof legacyBase64Raw === "string" ? legacyBase64Raw.trim() : "";
       if (mimeType && legacyBase64) {
         const bytes = Buffer.from(legacyBase64, "base64");
@@ -1296,6 +1402,19 @@ export async function getProcessResult(id: string) {
     const startedAt = trace?.startedAt ?? startedAtInput;
     const completedAt = trace?.completedAt ?? completedAtInput;
 
+    const aiStepsRaw = Array.isArray((parsed as Record<string, unknown>).aiSteps)
+      ? ((parsed as Record<string, unknown>).aiSteps as unknown[])
+      : null;
+    const aiSteps = aiStepsRaw
+      ? (aiStepsRaw.filter(
+          (s): s is AiWorkflowStep =>
+            isRecord(s) &&
+            typeof (s as Record<string, unknown>).kind === "string" &&
+            typeof (s as Record<string, unknown>).title === "string" &&
+            typeof (s as Record<string, unknown>).description === "string"
+        ) as AiWorkflowStep[])
+      : null;
+
     const normalizedPayload = {
       sourceTabId,
       startedAt,
@@ -1304,8 +1423,9 @@ export async function getProcessResult(id: string) {
       video,
       activities,
       trace: trace ?? null,
+      aiSteps: aiSteps && aiSteps.length > 0 ? aiSteps : null,
     } satisfies ProcessPayload;
-    const migratedLegacyTrace = Boolean(trace && !traceWasCompact);
+    const migratedLegacyTrace = Boolean(trace && (!traceWasCompact || !traceHadDeterministicPlan));
     if (migratedLegacyVideo || migratedLegacyTrace) {
       await saveProcessResult(id, normalizedPayload);
     }
@@ -1313,6 +1433,35 @@ export async function getProcessResult(id: string) {
   } catch {
     return null;
   }
+}
+
+export async function listProcessResults(limit = 50) {
+  const normalizedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50;
+
+  let entries: Awaited<ReturnType<typeof readdir>>;
+  try {
+    entries = await readdir(STORE_DIR, { withFileTypes: true });
+  } catch {
+    return [] as Array<{ id: string; payload: ProcessPayload }>;
+  }
+
+  const ids = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(PROCESS_FILE_SUFFIX))
+    .map((entry) => entry.name.slice(0, -PROCESS_FILE_SUFFIX.length))
+    .filter(Boolean);
+
+  const records = await Promise.all(
+    ids.map(async (id) => {
+      const payload = await getProcessResult(id);
+      if (!payload) return null;
+      return { id, payload };
+    })
+  );
+
+  return records
+    .filter((record): record is { id: string; payload: ProcessPayload } => Boolean(record))
+    .sort((left, right) => Date.parse(right.payload.completedAt) - Date.parse(left.payload.completedAt))
+    .slice(0, normalizedLimit);
 }
 
 export async function saveProcessVideo(id: string, video: ProcessVideoInput | null) {
@@ -1334,6 +1483,23 @@ export async function saveProcessVideo(id: string, video: ProcessVideoInput | nu
   }
   await saveProcessResult(id, { ...current, video: nextVideo });
   return true;
+}
+
+export async function deleteProcessResult(id: string) {
+  const existing = await getProcessResult(id);
+  if (!existing) return false;
+
+  if (existing.video?.fileName) {
+    await deleteVideoFile(existing.video.fileName);
+  }
+
+  const filePath = getProcessFilePath(id);
+  try {
+    await unlink(filePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function getProcessVideoData(id: string) {
