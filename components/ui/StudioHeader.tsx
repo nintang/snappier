@@ -55,14 +55,6 @@ export function StudioHeader({
           onChange={(e) => onTitleChange?.(e.target.value)}
           readOnly={!onTitleChange}
         />
-        {connectionStatus !== "connected" && (
-          <div className={styles.connectionIndicator}>
-            <Plug size={12} className={styles.connectionIcon} />
-            <span>
-              {connectionCount.connected}/{connectionCount.total} connected
-            </span>
-          </div>
-        )}
       </div>
       <div className={styles.right}>
         <button className={styles.secondaryBtn} onClick={onExport} type="button">
