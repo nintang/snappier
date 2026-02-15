@@ -4,7 +4,6 @@ This document summarizes recording output structures from source code.
 
 Reference fixture:
 - `lib/__tests__/fixtures/recorded-screen-output.fixture.ts`
-- `lib/example-recording.ts` (simulated end-to-end scenario fixture used by `/api/process/example`)
 
 ## 1. Process Payload
 

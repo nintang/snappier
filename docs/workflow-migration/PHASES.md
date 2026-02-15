@@ -90,31 +90,6 @@ Implemented:
 
 ---
 
-## Phase 4.5: Simulated Recording Harness (Completed)
-
-Goal: Validate planner/generation without relying on real user recordings.
-
-Scope:
-- Add a code-contract simulated recording payload that mirrors extension output structure.
-- Add an API entry point to seed a process from the simulated payload.
-- Allow optional auto-generation of the workflow draft on seed.
-- Add a dashboard action to open this example directly in generated workflow mode.
-
-Acceptance criteria:
-- Team can click one button and see:
-  - Action summary timeline from simulated recording actions.
-  - Generated workflow graph from planner output.
-- No dependency on a real screen/video recording.
-
-Implemented:
-- Added simulated payload builder in `lib/example-recording.ts`.
-- Added endpoint `POST /api/process/example`.
-- Endpoint supports `generateWorkflow: true` to immediately create generated draft.
-- Added dashboard CTA `Try Simulated Example`.
-- Added URL mode support in studio (`?mode=generated`) for deep-linking.
-
----
-
 ## Phase 5: Execution Path with Vercel AI SDK / Vercel Workflow (Pending)
 
 Goal: Execute generated workflow reliably with auditable run state.
