@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { Search, Bell } from "lucide-react";
 import styles from "./AppHeader.module.css";
 
 type AppHeaderProps = {
@@ -18,7 +17,7 @@ export function AppHeader({ activeNav }: AppHeaderProps) {
               <path d="M3 8L7 4L11 8L7 12L3 8Z" fill="white" />
             </svg>
           </div>
-          <span className={styles.logoText}>Workflow Studio</span>
+          <span className={styles.logoText}>Snappier</span>
         </Link>
         <nav className={styles.nav}>
           <Link
@@ -42,12 +41,6 @@ export function AppHeader({ activeNav }: AppHeaderProps) {
         </nav>
       </div>
       <div className={styles.right}>
-        <button className={styles.iconBtn} aria-label="Search">
-          <Search size={20} />
-        </button>
-        <button className={styles.iconBtn} aria-label="Notifications">
-          <Bell size={20} />
-        </button>
         <div className={styles.avatar}>
           <span>AE</span>
         </div>

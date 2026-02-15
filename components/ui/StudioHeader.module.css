@@ -105,3 +105,13 @@
   opacity: 0.65;
   cursor: not-allowed;
 }
+
+.savedIndicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-stone-400);
+}

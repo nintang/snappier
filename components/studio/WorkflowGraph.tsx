@@ -25,7 +25,7 @@ type WorkflowGraphProps = {
 };
 
 function getStorageKey(workflowId: string) {
-  return `treehacks.graph-positions.${workflowId}`;
+  return `snappier.graph-positions.${workflowId}`;
 }
 
 function loadPositions(workflowId: string): Record<string, { x: number; y: number }> {

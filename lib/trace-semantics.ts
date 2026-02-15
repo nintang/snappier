@@ -20,6 +20,20 @@ function toPathname(urlValue: string | null | undefined) {
   }
 }
 
+function toPrettyUrl(urlValue: string | null | undefined) {
+  if (!urlValue) return null;
+  try {
+    const url = new URL(urlValue);
+    const host = url.hostname.replace(/^www\./, "");
+    const path = url.pathname === "/" ? "" : url.pathname;
+    // Show a short, readable label: "github.com/org/repo" not the full query string
+    const label = `${host}${path}`;
+    return label.length > 80 ? `${label.slice(0, 77)}...` : label;
+  } catch {
+    return urlValue.length > 80 ? `${urlValue.slice(0, 77)}...` : urlValue;
+  }
+}
+
 function clampConfidence(value: number) {
   if (!Number.isFinite(value)) return 0.5;
   return Math.min(1, Math.max(0, value));
@@ -119,9 +133,10 @@ function flushEditBuffer(actions: SemanticAction[], buffer: EditBuffer, actionIn
   const isSearch = probe.includes("search") || probe.includes("query") || probe.includes("find");
   const kind: SemanticActionKind = isSearch ? "search" : "form_edit";
   const fieldName = normalizedLabel ? `"${normalizedLabel}"` : "a field";
+  const area = isGenericLabel(buffer.area) ? toPrettyUrl(buffer.url) || "the page" : buffer.area;
   const description = isSearch
-    ? `Edited search input ${fieldName} in ${buffer.area}`
-    : `Edited ${fieldName} in ${buffer.area}`;
+    ? `Edited search input ${fieldName} in ${area}`
+    : `Edited ${fieldName} in ${area}`;
   const confidenceReason = isSearch
     ? "Detected search-like input from label/selector context."
     : normalizedLabel
@@ -248,7 +263,8 @@ function classifyClick(event: Extract<TraceEvent, { type: "ui.click" }>) {
         : kind === "open_menu"
           ? "Opened menu"
           : "Clicked element";
-  const description = label ? `${phrase} "${label}" in ${event.area}` : `${phrase} in ${event.area}`;
+  const area = isGenericLabel(event.area) ? toPrettyUrl(event.url) || "the page" : event.area;
+  const description = label ? `${phrase} "${label}" in ${area}` : `${phrase} in ${area}`;
 
   const reasonParts = [
     ...(positiveSignals.length > 0 ? [`Signals: ${positiveSignals.join(", ")}.`] : []),
@@ -324,7 +340,8 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
       // Skip initial tab snapshots — pre-existing tabs at recording start
       if (event.details.trigger === "initial_snapshot") continue;
       const toPath = toPathname(eventUrl);
-      const description = toPath ? `Navigated to ${toPath}` : "Navigated to a new page";
+      const prettyUrl = toPrettyUrl(eventUrl);
+      const description = prettyUrl ? `Navigated to "${prettyUrl}"` : "Navigated to a new page";
       actions.push(
         createAction({
           index: actionIndex++,
@@ -351,10 +368,8 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
         typeof event.details.previousTabId === "number" ? event.details.previousTabId : null;
       const visibilityHint = getVisibilityHintForSwitch(sorted, event, previousTabId);
 
-      const description =
-        previousTabId !== null && Number.isFinite(previousTabId)
-          ? `Switched tab from ${previousTabId} to ${event.tabId}`
-          : `Switched to tab ${event.tabId}`;
+      const tabLabel = toPrettyUrl(eventUrl) || "another tab";
+      const description = `Switched to "${tabLabel}"`;
       const confidence = visibilityHint ? 0.92 : 0.84;
       const confidenceReason = visibilityHint
         ? `tab.activated event corroborated by nearby page.visibility=${visibilityHint}.`
@@ -383,9 +398,10 @@ export function deriveSemanticActions(rawEvents: TraceEvent[]): SemanticAction[]
 
     if (event.type === "ui.submit") {
       const label = normalizeText(event.label);
+      const submitArea = isGenericLabel(eventArea) ? toPrettyUrl(eventUrl) || "the page" : eventArea;
       const description = label
-        ? `Submitted form "${label}" in ${eventArea}`
-        : `Submitted form in ${eventArea}`;
+        ? `Submitted form "${label}" in ${submitArea}`
+        : `Submitted form in ${submitArea}`;
       actions.push(
         createAction({
           index: actionIndex++,

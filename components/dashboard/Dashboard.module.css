@@ -7,124 +7,157 @@
   overflow: hidden;
 }
 
-/* Hero */
+/* ── Main wrapper: hero centered, content pinned to bottom ── */
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Hero ── */
 .hero {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20px;
-  padding: clamp(20px, 4vh, 40px) clamp(24px, 6vw, 80px) clamp(16px, 3vh, 32px);
-  flex-shrink: 0;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px 24px 32px;
+  min-height: 0;
 }
 
 .heroLabel {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-radius: 20px;
-  background: var(--color-primary-light);
-  color: var(--color-primary);
+  gap: 6px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-stone-400);
+}
+
+.heroLabel svg {
+  color: var(--color-primary);
 }
 
 .heroTitle {
   font-family: var(--font-heading);
-  font-size: 38px;
-  font-weight: 700;
+  font-size: clamp(28px, 3.2vw, 40px);
+  font-weight: 600;
   color: var(--color-stone-900);
   text-align: center;
   margin: 0;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
 }
 
 .heroSub {
-  font-size: 16px;
-  color: var(--color-stone-500);
+  font-size: 15px;
+  color: var(--color-stone-400);
   text-align: center;
-  max-width: 480px;
+  max-width: 420px;
   margin: 0;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .ctaRow {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  margin-top: 4px;
 }
 
 .ctaPrimary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 28px;
+  gap: 8px;
+  padding: 11px 22px;
   border-radius: var(--radius-lg);
-  background: var(--color-primary);
-  color: white;
-  font-size: 14px;
-  font-weight: 600;
-  transition: background 0.15s;
+  background: var(--color-stone-900);
+  color: #FAFAF9;
+  font-size: 13.5px;
+  font-weight: 550;
+  letter-spacing: 0.005em;
+  transition: background 0.2s, transform 0.15s;
+  cursor: pointer;
+  border: none;
 }
 
 .ctaPrimary:hover {
-  background: var(--color-primary-hover);
+  background: var(--color-stone-800, #292524);
+  transform: translateY(-0.5px);
+}
+
+.ctaPrimary:active {
+  transform: translateY(0);
 }
 
 .ctaSecondary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 28px;
+  gap: 8px;
+  padding: 11px 22px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--color-stone-300);
+  border: 1px solid var(--color-stone-200);
+  background: transparent;
   color: var(--color-stone-600);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
-  transition: background 0.15s;
+  transition: border-color 0.2s, color 0.2s, transform 0.15s;
+  cursor: pointer;
 }
 
 .ctaSecondary:hover {
-  background: var(--color-stone-100);
+  border-color: var(--color-stone-400);
+  color: var(--color-stone-800, #292524);
+  transform: translateY(-0.5px);
 }
 
-/* Recording indicator */
+.ctaSecondary:active {
+  transform: translateY(0);
+}
+
+/* ── Recording indicator ── */
 .recordingIndicator {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px;
-  border-radius: 20px;
-  background: #FEF2F2;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: #DC2626;
-  font-size: 13px;
-  font-weight: 600;
 }
 
 .recordingDot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: #EF4444;
-  animation: pulse 1.1s infinite;
+  animation: pulse 1.4s ease-in-out infinite;
 }
 
 @keyframes pulse {
-  0% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.3; transform: scale(0.85); }
-  100% { opacity: 1; transform: scale(1); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 
 .ctaStop {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 28px;
+  gap: 8px;
+  padding: 11px 22px;
   border-radius: var(--radius-lg);
   background: #DC2626;
   color: white;
-  font-size: 14px;
-  font-weight: 600;
-  transition: background 0.15s;
+  font-size: 13.5px;
+  font-weight: 550;
+  transition: background 0.2s;
+  cursor: pointer;
+  border: none;
 }
 
 .ctaStop:hover {
@@ -132,105 +165,103 @@
 }
 
 .statusText {
-  font-size: 14px;
-  color: var(--color-stone-500);
+  font-size: 13px;
+  color: var(--color-stone-400);
   text-align: center;
   margin: 0;
+  line-height: 1.5;
 }
 
 .ctaPrimary:disabled,
 .ctaSecondary:disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: not-allowed;
+  transform: none;
 }
 
-/* Content */
+/* ── Content (pinned to bottom) ── */
 .content {
   display: flex;
-  gap: 24px;
-  padding: 0 32px 24px;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
+  gap: 32px;
+  padding: 0 24px 28px;
+  flex-shrink: 0;
+  max-width: 920px;
+  width: 100%;
+  margin: 0 auto;
 }
 
 .workflowsSection {
   flex: 1;
-  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
 .recordingsSection {
-  width: 360px;
+  width: 320px;
   flex-shrink: 0;
-  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 .sectionHeader {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 20px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-stone-200);
 }
 
 .sectionTitle {
   font-family: var(--font-heading);
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--color-stone-900);
   margin: 0;
+  letter-spacing: -0.005em;
 }
 
 .viewAll {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-primary);
+  color: var(--color-stone-400);
+  transition: color 0.15s;
 }
 
 .viewAll:hover {
-  text-decoration: underline;
+  color: var(--color-stone-600);
 }
 
 .workflowGrid {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-  min-height: 0;
-  padding-right: 4px;
+  gap: 2px;
 }
 
 .recordingsList {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  overflow-y: auto;
-  min-height: 0;
-  padding-right: 4px;
+  gap: 2px;
 }
 
-/* Workflow Card */
+/* ── Workflow Card ── */
 .workflowCard {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-stone-200);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  gap: 14px;
+  padding: 14px 12px;
+  border-radius: var(--radius-md);
+  transition: background 0.15s;
 }
 
 .workflowCard:hover {
-  border-color: var(--color-stone-300);
-  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.06);
+  background: rgba(28, 25, 23, 0.03);
 }
 
 .wfThumb {
-  width: 56px;
-  height: 56px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-md);
   display: flex;
   align-items: center;
@@ -241,19 +272,20 @@
 .wfInfo {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   flex: 1;
   min-width: 0;
 }
 
 .wfName {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 550;
   color: var(--color-stone-900);
+  line-height: 1.3;
 }
 
 .wfDesc {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--color-stone-400);
 }
 
@@ -266,61 +298,48 @@
 }
 
 .wfBadge {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 10px;
-  border-radius: 12px;
   font-size: 11px;
   font-weight: 500;
+  letter-spacing: 0.01em;
 }
 
 .wfBadgeActive {
-  background: var(--color-success-bg);
   color: var(--color-success);
 }
 
 .wfBadgeDraft {
-  background: var(--color-warning-bg);
-  color: var(--color-orange);
+  color: var(--color-stone-400);
 }
 
 .wfDate {
   font-size: 11px;
-  color: var(--color-stone-400);
+  color: var(--color-stone-300);
 }
 
-/* Recording Item */
-.recordingCard {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-white);
-  border: 1px solid var(--color-stone-200);
-}
-
+/* ── Recording Item ── */
+.recordingCard,
 .recordingCardLink {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-white);
-  border: 1px solid var(--color-stone-200);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: none;
+  background: transparent;
+  transition: background 0.15s;
 }
 
 .recordingCardLink:hover {
-  border-color: var(--color-stone-300);
-  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.06);
+  background: rgba(28, 25, 23, 0.03);
 }
 
 .recThumb {
-  width: 64px;
-  height: 44px;
-  border-radius: var(--radius-sm);
+  width: 52px;
+  height: 36px;
+  border-radius: 6px;
   background: var(--color-stone-900);
   display: flex;
   align-items: center;
@@ -339,7 +358,7 @@
 .recName {
   font-size: 13px;
   font-weight: 500;
-  color: var(--color-stone-900);
+  color: var(--color-stone-700, #44403C);
 }
 
 .recMeta {
@@ -348,17 +367,18 @@
 }
 
 .recStatus {
-  width: 8px;
-  height: 8px;
-  border-radius: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   flex-shrink: 0;
 }
 
-@media (max-width: 980px) {
+/* ── Responsive ── */
+@media (max-width: 860px) {
   .content {
     flex-direction: column;
-    padding: 0 20px 20px;
-    overflow-y: auto;
+    padding: 0 20px 24px;
+    gap: 24px;
   }
 
   .recordingsSection {
@@ -366,16 +386,18 @@
   }
 
   .hero {
-    padding: 24px 20px 16px;
+    padding: 24px 20px 20px;
   }
 
   .heroTitle {
-    font-size: 28px;
+    font-size: 26px;
   }
 
-  .workflowGrid,
-  .recordingsList {
-    overflow: visible;
-    padding-right: 0;
+  .main {
+    overflow-y: auto;
+  }
+
+  .hero {
+    flex: 0;
   }
 }
