@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  experimental: {
+    middlewareClientMaxBodySize: "128mb",
+  },
   images: {
     remotePatterns: [
       {
