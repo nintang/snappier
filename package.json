@@ -11,13 +11,14 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@ai-sdk/gateway": "^3.0.46",
     "@composio/core": "^0.6.3",
     "@composio/vercel": "^0.6.3",
     "@xyflow/react": "^12.10.0",
+    "ai": "^6.0.86",
     "dotenv": "^17.3.1",
     "lucide-react": "^0.564.0",
     "next": "15.5.12",
-    "openai": "^6.22.0",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "zod": "^4.3.6"

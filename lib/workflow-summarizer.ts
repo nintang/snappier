@@ -1,4 +1,6 @@
-import OpenAI from "openai";
+import { generateObject } from "ai";
+import { createGateway } from "@ai-sdk/gateway";
+import { z } from "zod";
 import type {
   ProcessPayload,
   ProcessActivity,
@@ -59,53 +61,42 @@ Rules:
 - Each step must have:
   - kind: MUST be exactly one of: "Navigate", "Click", "Type", "Search", "Submit", "Switch Tab", or "Action"
   - title: short 3-6 word label
-  - description: 1 sentence explaining what happened. Wrap specific data values, page names, typed text, button labels, and field names in double quotes so they stand out. Example: Typed "hello world" into the "search" field on "Google"
-- Respond ONLY with a JSON array. No markdown fences, no explanation.`;
+  - description: 1 sentence explaining what happened. Wrap specific data values, page names, typed text, button labels, and field names in double quotes so they stand out. Example: Typed "hello world" into the "search" field on "Google"`;
+
+const workflowStepSchema = z.object({
+  kind: z.enum([
+    "Navigate",
+    "Click",
+    "Type",
+    "Search",
+    "Submit",
+    "Switch Tab",
+    "Action",
+  ]),
+  title: z.string(),
+  description: z.string(),
+});
 
 export async function summarizeWorkflow(
   payload: ProcessPayload
 ): Promise<AiWorkflowStep[]> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = process.env.AI_GATEWAY_API_KEY;
   if (!apiKey) return [];
 
   const input = buildCompactInput(payload);
   if (input === "[]") return [];
 
-  const client = new OpenAI({
-    apiKey,
-    baseURL: "https://openrouter.ai/api/v1",
-  });
+  const gateway = createGateway({ apiKey });
 
-  const response = await client.chat.completions.create({
-    model: "anthropic/claude-3.5-haiku",
+  const { object: steps } = await generateObject({
+    model: gateway("anthropic/claude-3.5-haiku"),
+    schema: workflowStepSchema,
+    output: "array",
+    system: SYSTEM_PROMPT,
+    prompt: `Summarize these browser recording events into workflow steps:\n${input}`,
     temperature: 0,
-    max_tokens: 1024,
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      {
-        role: "user",
-        content: `Summarize these browser recording events into workflow steps:\n${input}`,
-      },
-    ],
+    maxOutputTokens: 1024,
   });
 
-  const text = response.choices?.[0]?.message?.content?.trim();
-  if (!text) return [];
-
-  // Strip markdown fences if the model wraps its output
-  const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-
-  const parsed = JSON.parse(cleaned);
-  if (!Array.isArray(parsed)) return [];
-
-  return parsed
-    .filter(
-      (step: unknown): step is AiWorkflowStep =>
-        typeof step === "object" &&
-        step !== null &&
-        typeof (step as AiWorkflowStep).kind === "string" &&
-        typeof (step as AiWorkflowStep).title === "string" &&
-        typeof (step as AiWorkflowStep).description === "string"
-    )
-    .slice(0, 10);
+  return steps.slice(0, 10);
 }
