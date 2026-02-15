@@ -32,6 +32,7 @@ const WorkflowGraph = dynamic(() => import("./WorkflowGraph").then((m) => m.Work
 
 export type StepData = WorkflowStep & {
   toolId?: string | null;
+  nodeType?: string;
 };
 
 type WorkflowStudioProps = {
@@ -68,6 +69,9 @@ type RunDetailResponse = {
   }>;
 };
 
+const GENERATE_STAGE_INTERVAL_MS = 2800;
+const GENERATE_STAGE_COUNT = 4;
+
 function parseConnectionMap(raw: string | null) {
   if (!raw) return {} as Record<string, boolean>;
   try {
@@ -97,8 +101,31 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [generatedLoading, setGeneratedLoading] = useState(true);
   const [generatedError, setGeneratedError] = useState<string | null>(null);
   const [generatePending, setGeneratePending] = useState(false);
+  const [generateStageIndex, setGenerateStageIndex] = useState(0);
+  const [generateElapsedSeconds, setGenerateElapsedSeconds] = useState(0);
   const [generatedActiveStepId, setGeneratedActiveStepId] = useState("");
   const [analysisActionPending, setAnalysisActionPending] = useState(false);
+
+  useEffect(() => {
+    if (!generatePending) {
+      setGenerateStageIndex(0);
+      setGenerateElapsedSeconds(0);
+      return;
+    }
+
+    const startedAt = Date.now();
+    const tick = () => {
+      const elapsedMs = Math.max(0, Date.now() - startedAt);
+      setGenerateElapsedSeconds(Math.floor(elapsedMs / 1000));
+      setGenerateStageIndex(
+        Math.min(GENERATE_STAGE_COUNT - 1, Math.floor(elapsedMs / GENERATE_STAGE_INTERVAL_MS))
+      );
+    };
+
+    tick();
+    const timer = setInterval(tick, 300);
+    return () => clearInterval(timer);
+  }, [generatePending]);
 
   useEffect(() => {
     const mode = searchParams.get("mode");
@@ -215,9 +242,22 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const generatedSteps = useMemo<StepData[]>(() => {
     return (generatedWorkflow?.nodes ?? []).map((node, index) => ({
       id: node.id,
-      kind: node.title || node.toolId || "Action",
-      description: node.description || node.actionId || "Generated tool step",
+      kind:
+        node.nodeType === "loop_for_each"
+          ? "Loop"
+          : node.nodeType === "loop_while"
+            ? "While"
+            : node.nodeType === "condition"
+              ? "Condition"
+              : node.title || node.toolId || "Action",
+      description:
+        node.description ||
+        node.actionId ||
+        (node.nodeType === "loop_for_each"
+          ? "Iterates across a list of items."
+          : "Generated workflow step"),
       toolId: node.toolId,
+      nodeType: node.nodeType,
       enabled: true,
       startMs: index * 1000,
       endMs: index * 1000 + 1000,
@@ -230,6 +270,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       source: edge.source,
       target: edge.target,
       label: edge.label,
+      kind: edge.kind,
     }));
   }, [generatedWorkflow]);
 
@@ -417,7 +458,6 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           analysis: body.analysis,
         });
       }
-      setRunStatusText("Gemini analysis started.");
     } catch (error) {
       setRunStatusText(
         error instanceof Error ? error.message : "Unable to start Gemini analysis."
@@ -488,8 +528,10 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     if (generatePending) return;
 
     setGeneratePending(true);
+    setGenerateStageIndex(0);
+    setGenerateElapsedSeconds(0);
     setGeneratedError(null);
-    setRunStatusText("Generating workflow draft from recorded actions...");
+    setRunStatusText("Generating workflow draft...");
 
     try {
       const response = await fetch(
@@ -514,18 +556,12 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       const model = body as WorkflowViewModel;
       setGeneratedWorkflow(model.generatedWorkflow);
       setPanelMode("generated");
-      setRunStatusText(
-        model.generatedWorkflow.status === "ready"
-          ? "Generated workflow is ready."
-          : model.generatedWorkflow.status === "draft"
-            ? "Generated workflow created with unresolved inputs."
-            : "No generated workflow could be produced yet."
-      );
+      setRunStatusText(`Workflow draft generated with ${model.generatedWorkflow.nodes.length} steps.`);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Unable to generate workflow.";
       setGeneratedError(message);
-      setRunStatusText(message);
+      setRunStatusText("Workflow generation failed.");
     } finally {
       setGeneratePending(false);
     }
@@ -563,28 +599,19 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         connectionCount={{ connected: connectedCount, total: tools.length }}
         onRunWorkflow={handleRunWorkflow}
         runDisabled={runPending || isRunInFlight || hasMissingConnections || summarySteps.length === 0}
-        runLabel={runPending ? "Starting..." : isRunInFlight ? "Running..." : "Run Workflow"}
+        runLabel={
+          hasMissingConnections
+            ? "Connect tools to run"
+            : runPending
+              ? "Starting..."
+              : isRunInFlight
+                ? "Running..."
+                : "Run Workflow"
+        }
         hasDraft={draft.hasDraft}
         onResetDraft={draft.resetDraft}
         onExport={handleExport}
       />
-
-      {hasMissingConnections && (
-        <div className={styles.banner}>
-          <TriangleAlert size={16} />
-          <span className={styles.bannerText}>
-            {tools.length - connectedCount} required tool
-            {tools.length - connectedCount === 1 ? "" : "s"} not connected. Running is disabled
-            until all required connections are set up.
-          </span>
-          <button
-            className={styles.bannerBtn}
-            onClick={() => router.push(`/connect/${encodeURIComponent(workflowId)}`)}
-          >
-            Fix connections
-          </button>
-        </div>
-      )}
       {draft.isDraftStale && (
         <div className={styles.banner}>
           <TriangleAlert size={16} />
@@ -621,6 +648,8 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
             generatedUnresolvedCount={generatedWorkflow?.unresolvedVariables.length ?? 0}
             onGenerateWorkflow={handleGenerateWorkflow}
             generatePending={generatePending}
+            generateStageIndex={generateStageIndex}
+            generateElapsedSeconds={generateElapsedSeconds}
             generatedError={generatedError}
           />
           {panelMode === "generated" && (
