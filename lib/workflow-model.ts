@@ -16,9 +16,30 @@ export type ActionSummaryModel = {
   timestamps: RecordingTimestamp[];
 };
 
+export type GeneratedWorkflowNodeType =
+  | "action"
+  | "condition"
+  | "loop_for_each"
+  | "loop_while"
+  | "transform"
+  | "trigger"
+  | "end";
+
+export type GeneratedWorkflowEdgeKind =
+  | "sequence"
+  | "true"
+  | "false"
+  | "loop_body"
+  | "loop_next"
+  | "loop_done"
+  | "error";
+
+export type GeneratedWorkflowVariableScope = "workflow" | `node:${string}` | `loop:${string}`;
+
 export type GeneratedWorkflowNode = {
   id: string;
-  type: "tool";
+  type: "tool" | "control";
+  nodeType: GeneratedWorkflowNodeType;
   title: string;
   description: string;
   toolId: string | null;
@@ -26,6 +47,12 @@ export type GeneratedWorkflowNode = {
   defaults: Record<string, unknown>;
   requiredInputs: string[];
   unresolvedInputs: string[];
+  control?: {
+    sourceExpression?: string | null;
+    itemAlias?: string | null;
+    conditionExpression?: string | null;
+    maxIterations?: number | null;
+  };
 };
 
 export type GeneratedWorkflowEdge = {
@@ -33,14 +60,17 @@ export type GeneratedWorkflowEdge = {
   source: string;
   target: string;
   label?: string;
+  kind?: GeneratedWorkflowEdgeKind;
 };
 
 export type GeneratedWorkflowVariable = {
   key: string;
   valueType: "string" | "number" | "boolean" | "object" | "array";
   required: boolean;
-  source: "recording" | "tool_schema" | "default";
+  source: "recording" | "tool_schema" | "default" | "expression";
+  scope?: GeneratedWorkflowVariableScope;
   defaultValue: unknown;
+  expression?: string | null;
 };
 
 export type GeneratedWorkflowModel = {
@@ -68,6 +98,123 @@ export type WorkflowViewModel = {
   actionSummary: ActionSummaryModel;
   generatedWorkflow: GeneratedWorkflowModel;
 };
+
+export type GeneratedWorkflowValidationResult = {
+  errors: string[];
+  warnings: string[];
+  unresolvedVariables: string[];
+};
+
+function hasNodeType(value: unknown): value is GeneratedWorkflowNodeType {
+  return (
+    value === "action" ||
+    value === "condition" ||
+    value === "loop_for_each" ||
+    value === "loop_while" ||
+    value === "transform" ||
+    value === "trigger" ||
+    value === "end"
+  );
+}
+
+function normalizeNodeType(node: GeneratedWorkflowNode): GeneratedWorkflowNodeType {
+  if (hasNodeType(node.nodeType)) return node.nodeType;
+  return node.actionId ? "action" : "transform";
+}
+
+function normalizeEdgeKind(value: unknown): GeneratedWorkflowEdgeKind {
+  if (
+    value === "sequence" ||
+    value === "true" ||
+    value === "false" ||
+    value === "loop_body" ||
+    value === "loop_next" ||
+    value === "loop_done" ||
+    value === "error"
+  ) {
+    return value;
+  }
+  return "sequence";
+}
+
+export function validateGeneratedWorkflowModel(
+  model: GeneratedWorkflowModel
+): GeneratedWorkflowValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const nodeIdSet = new Set<string>();
+
+  for (const node of model.nodes) {
+    if (!node.id) {
+      errors.push("Node id is required.");
+      continue;
+    }
+    if (nodeIdSet.has(node.id)) {
+      errors.push(`Duplicate node id "${node.id}".`);
+      continue;
+    }
+    nodeIdSet.add(node.id);
+  }
+
+  const outgoing = new Map<string, GeneratedWorkflowEdge[]>();
+  for (const edge of model.edges) {
+    if (!nodeIdSet.has(edge.source)) {
+      errors.push(`Edge "${edge.id}" references unknown source "${edge.source}".`);
+    }
+    if (!nodeIdSet.has(edge.target)) {
+      errors.push(`Edge "${edge.id}" references unknown target "${edge.target}".`);
+    }
+
+    const withKind = {
+      ...edge,
+      kind: normalizeEdgeKind(edge.kind),
+    };
+    const existing = outgoing.get(edge.source) ?? [];
+    existing.push(withKind);
+    outgoing.set(edge.source, existing);
+  }
+
+  for (const node of model.nodes) {
+    const nodeType = normalizeNodeType(node);
+    const outgoingEdges = outgoing.get(node.id) ?? [];
+
+    if (nodeType === "condition") {
+      const hasTrue = outgoingEdges.some((edge) => normalizeEdgeKind(edge.kind) === "true");
+      const hasFalse = outgoingEdges.some((edge) => normalizeEdgeKind(edge.kind) === "false");
+      if (!hasTrue || !hasFalse) {
+        errors.push(`Condition node "${node.id}" requires both true and false branches.`);
+      }
+    }
+
+    if (nodeType === "loop_for_each" || nodeType === "loop_while") {
+      const hasBody = outgoingEdges.some((edge) => normalizeEdgeKind(edge.kind) === "loop_body");
+      const hasDone = outgoingEdges.some((edge) => normalizeEdgeKind(edge.kind) === "loop_done");
+      if (!hasBody || !hasDone) {
+        errors.push(`Loop node "${node.id}" requires loop_body and loop_done edges.`);
+      }
+      if (nodeType === "loop_while" && !node.control?.conditionExpression) {
+        warnings.push(`Loop node "${node.id}" has no condition expression.`);
+      }
+      if (nodeType === "loop_for_each" && !node.control?.sourceExpression) {
+        warnings.push(`Loop node "${node.id}" has no source expression.`);
+      }
+    }
+  }
+
+  const unresolvedVariables = Array.from(
+    new Set(
+      model.nodes.flatMap((node) =>
+        node.unresolvedInputs.map((input) => `${node.id}.${input}`)
+      )
+    )
+  );
+
+  return {
+    errors,
+    warnings,
+    unresolvedVariables,
+  };
+}
 
 function getActionSummarySource(payload: ProcessPayload): ActionSummarySource {
   if (payload.aiSteps && payload.aiSteps.length > 0) return "ai_steps";
