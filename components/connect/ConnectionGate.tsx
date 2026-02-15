@@ -371,7 +371,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
             <div className={styles.logoMark}>
               <Sparkles size={16} />
             </div>
-            <span className={styles.logoText}>Workflow Studio</span>
+            <span className={styles.logoText}>Snappier</span>
           </Link>
 
           <nav className={styles.nav}>

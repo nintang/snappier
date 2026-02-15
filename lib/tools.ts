@@ -130,3 +130,18 @@ export async function deriveToolkitSlugsFromUrls(
 
   return Array.from(slugs);
 }
+
+/**
+ * Return a compact summary of available toolkit slugs + descriptions
+ * for use in LLM-based toolkit selection.
+ */
+export async function getToolkitCatalogForLLM(): Promise<
+  Array<{ slug: string; name: string; description: string }>
+> {
+  const toolkits = await getToolkits();
+  return toolkits.map((t) => ({
+    slug: t.slug,
+    name: t.name,
+    description: t.description.slice(0, 120),
+  }));
+}
