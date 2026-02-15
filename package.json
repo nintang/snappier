@@ -3,8 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "next build --experimental-app-only",
+    "dev": "next dev",
+    "dev:turbo": "next dev --turbopack",
+    "build": "next build",
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
@@ -30,6 +31,7 @@
     "react": "^19.0.4",
     "react-dom": "^19.0.4",
     "react-markdown": "^10.1.0",
+    "workflow": "^4.1.0-beta.57",
     "zod": "^4.3.6"
   },
   "devDependencies": {
