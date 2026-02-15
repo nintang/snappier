@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Play, RotateCcw } from "lucide-react";
+import { Play, RotateCcw, Trash2 } from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
 import styles from "./RecordingComplete.module.css";
 
@@ -93,8 +93,14 @@ export function RecordingComplete({
             <RotateCcw size={14} />
             <span>Re-record</span>
           </button>
-          <button className={styles.ctaGhost} onClick={handleDiscard} disabled={isDiscarding}>
-            {isDiscarding ? "Discarding..." : "Discard"}
+          <button
+            className={styles.ctaGhost}
+            onClick={handleDiscard}
+            disabled={isDiscarding}
+            aria-label={isDiscarding ? "Discarding recording" : "Discard recording"}
+            title={isDiscarding ? "Discarding..." : "Discard recording"}
+          >
+            <Trash2 size={18} />
           </button>
         </div>
         {discardError && <p className={styles.errorText}>{discardError}</p>}

@@ -135,13 +135,21 @@
 }
 
 .ctaGhost {
-  color: var(--color-stone-400);
-  font-size: 14px;
-  font-weight: 500;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-stone-300);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-stone-500);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
 .ctaGhost:hover {
-  color: var(--color-stone-600);
+  color: var(--color-error-dark);
+  border-color: var(--color-error-border);
+  background: var(--color-error-bg);
 }
 
 .ctaPrimary:disabled,
