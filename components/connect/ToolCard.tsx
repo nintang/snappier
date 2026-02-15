@@ -15,6 +15,7 @@ type ToolCardProps = {
   required: boolean;
   connectDisabled?: boolean;
   onConnect?: (toolId: string) => void | Promise<void>;
+  viewMode?: "grid" | "list";
 };
 
 export function ToolCard({
@@ -27,13 +28,14 @@ export function ToolCard({
   required,
   connectDisabled = false,
   onConnect,
+  viewMode = "grid",
 }: ToolCardProps) {
   const [logoFailed, setLogoFailed] = useState(false);
   const showLogo = Boolean(logo) && !logoFailed;
 
   return (
     <article
-      className={`${styles.card} ${connected ? styles.cardConnected : styles.cardAvailable} ${required ? styles.cardRequired : ""}`}
+      className={`${styles.card} ${viewMode === "list" ? styles.cardList : ""} ${connected ? styles.cardConnected : styles.cardAvailable} ${required ? styles.cardRequired : ""}`}
     >
       <div className={styles.topRow}>
         <span className={styles.logoWrap}>
@@ -54,13 +56,11 @@ export function ToolCard({
         </span>
 
         <div className={styles.badges}>
-          {connected ? (
+          {connected && (
             <span className={styles.badgeConnected}>
               <Check size={12} />
               Connected
             </span>
-          ) : (
-            <span className={styles.badgeAvailable}>Available</span>
           )}
           {required && <span className={styles.badgeRequired}>Required</span>}
         </div>

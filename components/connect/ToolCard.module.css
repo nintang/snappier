@@ -159,3 +159,41 @@
   background: var(--color-stone-300);
   cursor: not-allowed;
 }
+
+/* List view mode */
+.cardList {
+  flex-direction: row;
+  align-items: center;
+  min-height: auto;
+  padding: 14px 16px;
+}
+
+.cardList .topRow {
+  flex-shrink: 0;
+  width: auto;
+}
+
+.cardList .copy {
+  flex: 1;
+  min-height: auto;
+  gap: 4px;
+}
+
+.cardList .copy h3 {
+  font-size: 14px;
+}
+
+.cardList .copy p {
+  font-size: 11.5px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cardList .footer {
+  margin-top: 0;
+  flex-shrink: 0;
+  gap: 12px;
+}

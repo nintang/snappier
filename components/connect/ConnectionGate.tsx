@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Bell,
+  ChevronLeft,
   ChevronRight,
+  Grid3x3,
   Info,
+  List,
   Search,
-  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 
@@ -73,8 +75,10 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
 
   const [searchValue, setSearchValue] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
-  const [requiredOnly, setRequiredOnly] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"grid" | "list">("list");
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 12;
 
   const loadIntegrations = useCallback(async () => {
     setLoadState("loading");
@@ -234,7 +238,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
   const filteredTools = useMemo(() => {
     const query = searchValue.trim().toLowerCase();
 
-    return allTools.filter((tool) => {
+    const filtered = allTools.filter((tool) => {
       const matchesQuery =
         query.length === 0 ||
         tool.name.toLowerCase().includes(query) ||
@@ -244,11 +248,13 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
       const matchesCategory =
         selectedCategory === "all" || normalizeCategory(tool.category) === selectedCategory;
 
-      const matchesRequired = !requiredOnly || tool.required;
-
-      return matchesQuery && matchesCategory && matchesRequired;
+      return matchesQuery && matchesCategory;
     });
-  }, [allTools, requiredOnly, searchValue, selectedCategory]);
+
+    // Reset to page 1 when filters change
+    setCurrentPage(1);
+    return filtered;
+  }, [allTools, searchValue, selectedCategory]);
 
   const prioritizedRequiredTools = useMemo(
     () =>
@@ -271,12 +277,18 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
     [filteredTools, globalMode],
   );
 
+  const paginateTools = (tools: IntegrationTool[]) => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    const endIndex = startIndex + itemsPerPage;
+    return tools.slice(startIndex, endIndex);
+  };
+
+  const getTotalPages = (toolCount: number) => Math.ceil(toolCount / itemsPerPage);
+
   const connectedCount = useMemo(
     () => allTools.reduce((count, tool) => count + (tool.connected ? 1 : 0), 0),
     [allTools],
   );
-
-  const availableCount = Math.max(0, allTools.length - connectedCount);
 
   const requiredTotal = useMemo(
     () => allTools.reduce((count, tool) => count + (tool.required ? 1 : 0), 0),
@@ -357,14 +369,9 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
 
       <main className={styles.main}>
         <section className={styles.hero}>
-          <div className={styles.heroBadge}>
-            <Sparkles size={14} />
-            <span>Integrations</span>
-          </div>
-          <h1 className={styles.heroTitle}>Connected Tools</h1>
+          <h1 className={styles.heroTitle}>Connect Your Tools</h1>
           <p className={styles.heroSubtitle}>
-            Browse and manage all the tools you can connect to your workflows. Connect new
-            services or manage existing integrations.
+            Connect Gmail, Slack, and 50+ apps to automate your workflows in seconds.
           </p>
 
           <div className={styles.searchRow}>
@@ -379,14 +386,24 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
               />
             </label>
 
-            <button
-              type="button"
-              className={`${styles.filterButton} ${requiredOnly ? styles.filterButtonActive : ""}`}
-              onClick={() => setRequiredOnly((prev) => !prev)}
-            >
-              <SlidersHorizontal size={16} />
-              <span>{requiredOnly ? "Required only" : "Filters"}</span>
-            </button>
+            <div className={styles.viewToggle}>
+              <button
+                type="button"
+                className={`${styles.viewButton} ${viewMode === "list" ? styles.viewButtonActive : ""}`}
+                onClick={() => setViewMode("list")}
+                aria-label="List view"
+              >
+                <List size={16} />
+              </button>
+              <button
+                type="button"
+                className={`${styles.viewButton} ${viewMode === "grid" ? styles.viewButtonActive : ""}`}
+                onClick={() => setViewMode("grid")}
+                aria-label="Grid view"
+              >
+                <Grid3x3 size={16} />
+              </button>
+            </div>
           </div>
         </section>
 
@@ -413,34 +430,14 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                 </div>
               )}
 
-              <div className={styles.topRow}>
-                <div className={styles.tabs} role="tablist" aria-label="Toolkit categories">
-                  {categoryTabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedCategory === tab.id}
-                      className={`${styles.tabButton} ${selectedCategory === tab.id ? styles.tabButtonActive : ""}`}
-                      onClick={() => setSelectedCategory(tab.id)}
-                    >
-                      <span>{tab.label}</span>
-                      <span className={styles.tabCount}>{tab.count}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className={styles.stats}>
+              {connectedCount > 0 && (
+                <div className={styles.statsSimple}>
                   <span className={styles.statChip}>
                     <span className={styles.statDotConnected} />
                     {connectedCount} Connected
                   </span>
-                  <span className={styles.statChip}>
-                    <span className={styles.statDotAvailable} />
-                    {availableCount} Available
-                  </span>
                 </div>
-              </div>
+              )}
 
               {!globalMode && (
                 <div className={styles.workflowCtaRow}>
@@ -470,7 +467,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                     </div>
 
                     {prioritizedRequiredTools.length > 0 ? (
-                      <div className={styles.grid}>
+                      <div className={viewMode === "grid" ? styles.grid : styles.list}>
                         {prioritizedRequiredTools.map((tool) => (
                           <ToolCard
                             key={tool.slug}
@@ -483,6 +480,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                             required={true}
                             connectDisabled={!tool.connected && connecting === tool.slug}
                             onConnect={!tool.connected ? handleConnect : undefined}
+                            viewMode={viewMode}
                           />
                         ))}
                       </div>
@@ -497,74 +495,112 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                 </>
               )}
 
+              {connectedTools.length > 0 && (
+                <>
+                  <section className={styles.section}>
+                    <div className={styles.sectionHeader}>
+                      <h2>Connected</h2>
+                    </div>
+
+                    <div className={viewMode === "grid" ? styles.grid : styles.list}>
+                      {paginateTools(connectedTools).map((tool) => (
+                        <ToolCard
+                          key={tool.slug}
+                          id={tool.slug}
+                          name={tool.name}
+                          category={tool.category}
+                          description={tool.description}
+                          logo={tool.logo}
+                          connected={true}
+                          required={tool.required}
+                          viewMode={viewMode}
+                        />
+                      ))}
+                    </div>
+                    {getTotalPages(connectedTools.length) > 1 && (
+                      <div className={styles.pagination}>
+                        <button
+                          type="button"
+                          className={styles.pageButton}
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          disabled={currentPage === 1}
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <span className={styles.pageInfo}>
+                          Page {currentPage} of {getTotalPages(connectedTools.length)}
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.pageButton}
+                          onClick={() => setCurrentPage((p) => Math.min(getTotalPages(connectedTools.length), p + 1))}
+                          disabled={currentPage === getTotalPages(connectedTools.length)}
+                        >
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                    )}
+                  </section>
+
+                  <div className={styles.divider} />
+                </>
+              )}
+
               <section className={styles.section}>
                 <div className={styles.sectionHeader}>
-                  <h2>{!globalMode && requiredTotal > 0 ? "Other Connected" : "Connected"}</h2>
-                  <span>Manage all</span>
-                </div>
-
-                {connectedTools.length > 0 ? (
-                  <div className={styles.grid}>
-                    {connectedTools.map((tool) => (
-                      <ToolCard
-                        key={tool.slug}
-                        id={tool.slug}
-                        name={tool.name}
-                        category={tool.category}
-                        description={tool.description}
-                        logo={tool.logo}
-                        connected={true}
-                        required={tool.required}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className={styles.emptyState}>
-                    {!globalMode && requiredTotal > 0
-                      ? "No other connected tools match this filter yet."
-                      : "No connected tools match this filter yet."}
-                  </div>
-                )}
-              </section>
-
-              <div className={styles.divider} />
-
-              <section className={styles.section}>
-                <div className={styles.sectionHeader}>
-                  <h2>{!globalMode && requiredTotal > 0 ? "Other Available to Connect" : "Available to Connect"}</h2>
-                  <span>Request a tool</span>
+                  <h2>Available Tools</h2>
                 </div>
 
                 {availableTools.length > 0 ? (
-                  <div className={styles.grid}>
-                    {availableTools.map((tool) => (
-                      <ToolCard
-                        key={tool.slug}
-                        id={tool.slug}
-                        name={tool.name}
-                        category={tool.category}
-                        description={tool.description}
-                        logo={tool.logo}
-                        connected={false}
-                        required={tool.required}
-                        connectDisabled={connecting === tool.slug}
-                        onConnect={handleConnect}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className={viewMode === "grid" ? styles.grid : styles.list}>
+                      {paginateTools(availableTools).map((tool) => (
+                        <ToolCard
+                          key={tool.slug}
+                          id={tool.slug}
+                          name={tool.name}
+                          category={tool.category}
+                          description={tool.description}
+                          logo={tool.logo}
+                          connected={false}
+                          required={tool.required}
+                          connectDisabled={connecting === tool.slug}
+                          onConnect={handleConnect}
+                          viewMode={viewMode}
+                        />
+                      ))}
+                    </div>
+                    {getTotalPages(availableTools.length) > 1 && (
+                      <div className={styles.pagination}>
+                        <button
+                          type="button"
+                          className={styles.pageButton}
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          disabled={currentPage === 1}
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <span className={styles.pageInfo}>
+                          Page {currentPage} of {getTotalPages(availableTools.length)}
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.pageButton}
+                          onClick={() => setCurrentPage((p) => Math.min(getTotalPages(availableTools.length), p + 1))}
+                          disabled={currentPage === getTotalPages(availableTools.length)}
+                        >
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <div className={styles.emptyState}>
-                    No available tools match this filter.
+                    No tools found. Try a different search.
                   </div>
                 )}
               </section>
 
-              <footer className={styles.footerNote}>
-                <Info size={14} />
-                <span>
-                  Need a custom integration? Contact us at integrations@workflowstudio.com
-                </span>
-              </footer>
             </>
           )}
         </section>
