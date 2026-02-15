@@ -6,7 +6,6 @@ import {
   type RecordingTimestamp,
   type WorkflowStep,
 } from "@/lib/process-presenter";
-import { detectToolsForProcess } from "@/lib/tools";
 
 type ActionSummarySource = "ai_steps" | "semantic_actions" | "activities";
 
@@ -237,7 +236,6 @@ export function buildActionSummaryModel(payload: ProcessPayload): ActionSummaryM
 export async function buildGeneratedWorkflowModel(payload: ProcessPayload): Promise<GeneratedWorkflowModel> {
   const deterministicPlanStepCount = payload.trace?.deterministicPlan?.steps.length ?? 0;
   const semanticActionCount = payload.trace?.semanticActions.length ?? 0;
-  const toolCandidates = (await detectToolsForProcess(payload)).map((tool) => tool.id);
 
   return {
     version: "1.0",
@@ -252,7 +250,7 @@ export async function buildGeneratedWorkflowModel(payload: ProcessPayload): Prom
       reason: "Workflow generation planner is not configured yet.",
       deterministicPlanStepCount,
       semanticActionCount,
-      toolCandidates,
+      toolCandidates: [],
     },
   };
 }
