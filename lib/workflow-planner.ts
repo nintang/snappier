@@ -502,7 +502,7 @@ function buildPlanningSignals(summarySteps: WorkflowStep[]) {
 function buildRepeatHints(summarySteps: WorkflowStep[]) {
   const counts = new Map<string, number>();
   for (const step of summarySteps) {
-    const key = normalizeOrdinalText(step.title || step.description || step.kind);
+    const key = (step.title || step.description || step.kind).toLowerCase().replace(/\s+/g, " ").trim();
     if (!key) continue;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
