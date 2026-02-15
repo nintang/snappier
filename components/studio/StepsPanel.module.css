@@ -47,6 +47,13 @@
   color: var(--color-stone-900);
 }
 
+.panelTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+}
+
 .stepCount {
   font-size: 11px;
   font-weight: 600;
@@ -65,12 +72,19 @@
 }
 
 .modeTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   font-size: 12px;
   font-weight: 500;
   color: var(--color-stone-500);
   background: var(--color-bg-white);
   transition: all 0.15s;
+}
+
+.modeTabIcon {
+  flex-shrink: 0;
 }
 
 .modeTab:hover {
@@ -318,6 +332,15 @@
   color: var(--color-stone-600);
 }
 
+.generatedCount {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-stone-500);
+  background: var(--color-stone-100);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+}
+
 .generatedWarning {
   font-size: 11px;
   font-weight: 600;
@@ -327,8 +350,93 @@
   border-radius: var(--radius-full);
 }
 
+.generateProgressCard {
+  background: linear-gradient(135deg, #fff4ee 0%, #fffdfb 100%);
+  border: 1px solid var(--color-primary-border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.generateProgressTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-800);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.generateProgressSubtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-stone-600);
+}
+
+.generateProgressTrack {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-stone-200);
+}
+
+.generateProgressFill {
+  width: 32%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-primary-hover) 100%);
+  animation: generatePulse 1.2s ease-in-out infinite;
+}
+
+@keyframes generatePulse {
+  0% {
+    transform: translateX(-140%);
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(320%);
+    opacity: 0.5;
+  }
+}
+
+.generateProgressStages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.generateProgressStage {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-stone-500);
+  background: var(--color-bg-white);
+  border: 1px solid var(--color-stone-200);
+  border-radius: var(--radius-full);
+  padding: 3px 8px;
+}
+
+.generateProgressStageActive {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+.generateProgressStageDone {
+  color: var(--color-stone-700);
+  border-color: var(--color-stone-300);
+  background: var(--color-stone-100);
+}
+
 .generateBtn {
-  padding: 7px 12px;
+  padding: 7px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-stone-300);
   font-size: 12px;
@@ -345,6 +453,17 @@
 .generateBtn:disabled {
   opacity: 0.65;
   cursor: not-allowed;
+}
+
+.generateBtnPrimary {
+  border-color: var(--color-primary);
+  color: white;
+  background: var(--color-primary);
+}
+
+.generateBtnPrimary:hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
 }
 
 .generatedError {

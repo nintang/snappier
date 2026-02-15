@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { GitBranch, List, Loader2 } from "lucide-react";
 
 import { isRunningAnalysisStatus, type ProcessAnalysisState } from "@/lib/process-types";
 import { StepCard } from "./StepCard";
@@ -23,8 +23,24 @@ type StepsPanelProps = {
   generatedUnresolvedCount?: number;
   onGenerateWorkflow?: () => void;
   generatePending?: boolean;
+  generateStageIndex?: number;
+  generateElapsedSeconds?: number;
   generatedError?: string | null;
 };
+
+const GENERATE_STAGES = [
+  "Summarizing captured actions",
+  "Matching tools to each step",
+  "Building workflow graph",
+  "Finalizing draft",
+];
+
+function formatElapsedTime(totalSeconds: number) {
+  const safeSeconds = Math.max(0, totalSeconds);
+  const minutes = Math.floor(safeSeconds / 60);
+  const seconds = safeSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
 
 export function StepsPanel({
   panelMode,
@@ -42,12 +58,16 @@ export function StepsPanel({
   generatedUnresolvedCount = 0,
   onGenerateWorkflow,
   generatePending = false,
+  generateStageIndex = 0,
+  generateElapsedSeconds = 0,
   generatedError,
 }: StepsPanelProps) {
   const emptyState = "No actions captured yet for this recording.";
   const generatedStatusLabel =
     generatedStatus === "ready" ? "Ready" : generatedStatus === "draft" ? "Draft" : "Not configured";
-  const hasGeneratedWorkflow = generatedStatus === "ready" || generatedStatus === "draft";
+  const hasGeneratedWorkflow =
+    generatedStatus === "ready" || generatedStatus === "draft" || generatedNodeCount > 0;
+  const canToggleModes = hasGeneratedWorkflow || panelMode === "generated";
 
   const analysisStatus = analysis?.status ?? (hasVideo ? "idle" : "not_available");
   const analysisProgress = analysis?.progress ?? 0;
@@ -56,65 +76,96 @@ export function StepsPanel({
   const canRetryAnalysis = hasVideo && analysisStatus === "failed";
   const canGenerateWorkflow =
     !aiLoading && !generatePending && steps.length > 0 && Boolean(onGenerateWorkflow);
-
-  const actionLabel = generatePending
-    ? "Generating..."
-    : panelMode === "summary"
-      ? hasGeneratedWorkflow
-        ? "View Workflow"
-        : "Create Workflow"
-      : hasGeneratedWorkflow
-        ? "Regenerate"
-        : "Generate";
+  const activeGenerateStage = Math.max(0, Math.min(GENERATE_STAGES.length - 1, generateStageIndex));
 
   return (
     <div className={panelMode === "generated" ? styles.panelCollapsed : styles.panel}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           {panelMode === "summary" && !aiLoading && steps.length > 0 && (
-            <span className={styles.stepCount}>
-              {steps.length} steps
-            </span>
+            <h2 className={styles.panelTitle}>
+              Action Summary
+            </h2>
           )}
           {panelMode === "generated" && (
-            <span className={styles.stepCount}>
-              {generatedNodeCount} steps
-            </span>
+            <h2 className={styles.panelTitle}>
+              Workflow Steps
+            </h2>
           )}
         </div>
         <div className={styles.headerRight}>
-          <div className={styles.modeTabs}>
+          {canToggleModes ? (
+            <>
+              <div className={styles.modeTabs}>
+                <button
+                  className={`${styles.modeTab} ${panelMode === "summary" ? styles.modeTabActive : ""}`}
+                  onClick={() => onPanelModeChange("summary")}
+                  type="button"
+                >
+                  <List size={14} className={styles.modeTabIcon} />
+                  Summary
+                </button>
+                <button
+                  className={`${styles.modeTab} ${panelMode === "generated" ? styles.modeTabActive : ""}`}
+                  onClick={() => onPanelModeChange("generated")}
+                  type="button"
+                >
+                  <GitBranch size={14} className={styles.modeTabIcon} />
+                  Workflow
+                </button>
+              </div>
+              <button
+                className={styles.generateBtn}
+                type="button"
+                onClick={onGenerateWorkflow}
+                disabled={!canGenerateWorkflow}
+              >
+                {generatePending ? "Regenerating..." : "Regenerate"}
+              </button>
+            </>
+          ) : (
             <button
-              className={`${styles.modeTab} ${panelMode === "summary" ? styles.modeTabActive : ""}`}
-              onClick={() => onPanelModeChange("summary")}
+              className={`${styles.generateBtn} ${styles.generateBtnPrimary}`}
               type="button"
+              onClick={onGenerateWorkflow}
+              disabled={!canGenerateWorkflow}
             >
-              Summary
+              {generatePending ? "Generating..." : "Generate Workflow"}
             </button>
-            <button
-              className={`${styles.modeTab} ${panelMode === "generated" ? styles.modeTabActive : ""}`}
-              onClick={() => onPanelModeChange("generated")}
-              type="button"
-            >
-              Workflow
-            </button>
-          </div>
-          <button
-            className={styles.generateBtn}
-            type="button"
-            onClick={() => {
-              if (panelMode === "summary" && hasGeneratedWorkflow) {
-                onPanelModeChange("generated");
-                return;
-              }
-              onGenerateWorkflow?.();
-            }}
-            disabled={panelMode === "summary" && hasGeneratedWorkflow ? false : !canGenerateWorkflow}
-          >
-            {actionLabel}
-          </button>
+          )}
         </div>
       </div>
+
+      {generatePending && (
+        <div className={styles.generateProgressCard} role="status" aria-live="polite" aria-atomic="true">
+          <p className={styles.generateProgressTitle}>
+            <Loader2 size={14} className={styles.spinner} />
+            Generating workflow draft...
+          </p>
+          <p className={styles.generateProgressSubtitle}>
+            {GENERATE_STAGES[activeGenerateStage]} • {formatElapsedTime(generateElapsedSeconds)}
+          </p>
+          <div className={styles.generateProgressTrack} aria-hidden="true">
+            <div className={styles.generateProgressFill} />
+          </div>
+          <div className={styles.generateProgressStages}>
+            {GENERATE_STAGES.map((stage, index) => (
+              <span
+                key={stage}
+                className={`${styles.generateProgressStage} ${
+                  index < activeGenerateStage
+                    ? styles.generateProgressStageDone
+                    : index === activeGenerateStage
+                      ? styles.generateProgressStageActive
+                      : ""
+                }`}
+              >
+                {stage}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {panelMode === "summary" && (
         <div className={styles.stepsList}>
@@ -189,6 +240,9 @@ export function StepsPanel({
         <div className={styles.generatedPanel}>
           <div className={styles.generatedMeta}>
             <span className={styles.generatedStatus}>Status: {generatedStatusLabel}</span>
+            {generatedNodeCount > 0 && (
+              <span className={styles.generatedCount}>{generatedNodeCount} steps</span>
+            )}
             {generatedUnresolvedCount > 0 && (
               <span className={styles.generatedWarning}>
                 {generatedUnresolvedCount} unresolved input
