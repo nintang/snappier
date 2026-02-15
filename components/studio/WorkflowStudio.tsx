@@ -93,7 +93,9 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [processData, setProcessData] = useState<ProcessPayload | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const setRunStatusText = () => {};
+  const setRunStatusText = (msg: string) => {
+    void msg;
+  };
   const [runPending, setRunPending] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [activeRunDetail, setActiveRunDetail] = useState<RunDetailResponse | null>(null);
