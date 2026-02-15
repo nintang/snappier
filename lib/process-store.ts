@@ -312,6 +312,17 @@ export type AiWorkflowStep = {
   description: string;
 };
 
+export type TranscriptSegment = {
+  startMs: number;
+  endMs: number;
+  text: string;
+};
+
+export type Transcript = {
+  fullText: string;
+  segments: TranscriptSegment[];
+};
+
 export type ProcessPayload = {
   sourceTabId: number | null;
   startedAt: string;
@@ -321,6 +332,7 @@ export type ProcessPayload = {
   activities: ProcessActivity[];
   trace: SessionTraceV2 | null;
   aiSteps: AiWorkflowStep[] | null;
+  transcript: Transcript | null;
 };
 
 export type ProcessVideo = {
@@ -421,6 +433,18 @@ export async function patchProcessAiSteps(id: string, aiSteps: AiWorkflowStep[])
   }
 }
 
+export async function patchProcessTranscript(id: string, transcript: Transcript) {
+  const filePath = getProcessFilePath(id);
+  try {
+    const content = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    parsed.transcript = transcript;
+    await writeFile(filePath, JSON.stringify(parsed), "utf8");
+  } catch {
+    // best effort — process may have been deleted
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -452,6 +476,22 @@ function normalizeIsoTimestamp(value: unknown, fallback: string) {
   const parsed = Date.parse(text);
   if (!Number.isFinite(parsed)) return fallback;
   return new Date(parsed).toISOString();
+}
+
+function normalizeTranscript(raw: Record<string, unknown>): Transcript | null {
+  const fullText = normalizeText(raw.fullText, "", 50000);
+  if (!fullText) return null;
+  const segmentsRaw = Array.isArray(raw.segments) ? raw.segments : [];
+  const segments: TranscriptSegment[] = [];
+  for (const seg of segmentsRaw) {
+    if (!isRecord(seg)) continue;
+    segments.push({
+      startMs: Math.max(0, normalizeInteger(seg.startMs, 0)),
+      endMs: Math.max(0, normalizeInteger(seg.endMs, 0)),
+      text: normalizeText(seg.text, "", 2000),
+    });
+  }
+  return { fullText, segments };
 }
 
 function normalizeTabId(value: unknown, fallback: number) {
@@ -1415,6 +1455,11 @@ export async function getProcessResult(id: string) {
         ) as AiWorkflowStep[])
       : null;
 
+    const transcriptRaw = isRecord((parsed as Record<string, unknown>).transcript)
+      ? ((parsed as Record<string, unknown>).transcript as Record<string, unknown>)
+      : null;
+    const transcript = transcriptRaw ? normalizeTranscript(transcriptRaw) : null;
+
     const normalizedPayload = {
       sourceTabId,
       startedAt,
@@ -1424,6 +1469,7 @@ export async function getProcessResult(id: string) {
       activities,
       trace: trace ?? null,
       aiSteps: aiSteps && aiSteps.length > 0 ? aiSteps : null,
+      transcript,
     } satisfies ProcessPayload;
     const migratedLegacyTrace = Boolean(trace && (!traceWasCompact || !traceHadDeterministicPlan));
     if (migratedLegacyVideo || migratedLegacyTrace) {

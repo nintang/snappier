@@ -1,5 +1,6 @@
-import { deleteProcessResult, getProcessResult, patchProcessAiSteps } from "@/lib/process-store";
+import { deleteProcessResult, getProcessResult, patchProcessAiSteps, patchProcessTranscript } from "@/lib/process-store";
 import { summarizeWorkflow } from "@/lib/workflow-summarizer";
+import { transcribeAudio } from "@/lib/audio-transcriber";
 import { NextResponse } from "next/server";
 
 type Params = {
@@ -23,6 +24,17 @@ export async function GET(_: Request, context: Params) {
       .then((aiSteps) => {
         if (aiSteps.length > 0) {
           return patchProcessAiSteps(id, aiSteps);
+        }
+      })
+      .catch(() => {});
+  }
+
+  // Lazy backfill: if no transcript yet and video exists, trigger transcription
+  if (!payload.transcript && payload.video?.fileName) {
+    transcribeAudio(payload.video.fileName)
+      .then((transcript) => {
+        if (transcript) {
+          return patchProcessTranscript(id, transcript);
         }
       })
       .catch(() => {});

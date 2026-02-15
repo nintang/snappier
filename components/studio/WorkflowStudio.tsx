@@ -92,6 +92,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [connections, setConnections] = useState<Record<string, boolean>>({});
 
   const [aiStepsLoading, setAiStepsLoading] = useState(false);
+  const [transcriptLoading, setTranscriptLoading] = useState(false);
 
   useEffect(() => {
     let canceled = false;
@@ -117,6 +118,10 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         if (!payload.aiSteps || payload.aiSteps.length === 0) {
           setAiStepsLoading(true);
         }
+        // If no transcript yet, poll until it arrives
+        if (!payload.transcript) {
+          setTranscriptLoading(true);
+        }
       } catch (error) {
         if (canceled) return;
         setLoadState("error");
@@ -134,15 +139,16 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   }, [workflowId]);
 
   useEffect(() => {
-    if (!aiStepsLoading) return;
+    if (!aiStepsLoading && !transcriptLoading) return;
     let canceled = false;
     let attempts = 0;
-    const maxAttempts = 15;
+    const maxAttempts = 20;
 
     const poll = setInterval(async () => {
       attempts += 1;
       if (attempts > maxAttempts) {
         setAiStepsLoading(false);
+        setTranscriptLoading(false);
         clearInterval(poll);
         return;
       }
@@ -153,9 +159,28 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         if (!response.ok || canceled) return;
         const payload = (await response.json()) as ProcessPayload;
         if (canceled) return;
-        if (payload.aiSteps && payload.aiSteps.length > 0) {
-          setProcessData(payload);
-          setAiStepsLoading(false);
+
+        let stillPolling = false;
+
+        if (aiStepsLoading) {
+          if (payload.aiSteps && payload.aiSteps.length > 0) {
+            setProcessData(payload);
+            setAiStepsLoading(false);
+          } else {
+            stillPolling = true;
+          }
+        }
+
+        if (transcriptLoading) {
+          if (payload.transcript) {
+            setProcessData(payload);
+            setTranscriptLoading(false);
+          } else {
+            stillPolling = true;
+          }
+        }
+
+        if (!stillPolling) {
           clearInterval(poll);
         }
       } catch {
@@ -167,7 +192,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       canceled = true;
       clearInterval(poll);
     };
-  }, [aiStepsLoading, workflowId]);
+  }, [aiStepsLoading, transcriptLoading, workflowId]);
 
   const serverSteps = useMemo<StepData[]>(() => {
     if (!processData) return [];
@@ -407,6 +432,8 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           processId={workflowId}
           hasVideo={Boolean(processData.video)}
           timestamps={recordingTimestamps}
+          transcript={processData.transcript}
+          transcriptLoading={transcriptLoading}
         />
         <div className={styles.centerPanel}>
           <StepsPanel

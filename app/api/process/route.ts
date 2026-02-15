@@ -108,6 +108,7 @@ export async function POST(request: Request) {
     activities,
     trace,
     aiSteps: null,
+    transcript: null,
   });
 
   if (body.video?.mimeType && typeof body.video.base64 === "string" && body.video.base64.trim()) {
@@ -129,6 +130,7 @@ export async function POST(request: Request) {
     activities,
     trace,
     aiSteps: null,
+    transcript: null,
   };
 
   // Fire-and-forget: summarize with LLM in background

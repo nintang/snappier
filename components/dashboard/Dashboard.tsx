@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, type ChangeEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Sparkles, Video, Upload, Square } from "lucide-react";
+import { Sparkles, Video, Upload, Square, Mic } from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
 import { WorkflowCard } from "./WorkflowCard";
 import { RecordingItem } from "./RecordingItem";
@@ -36,6 +36,7 @@ const WORKFLOW_CARD_PRESETS = [
 ];
 
 type RecordingState = "idle" | "starting" | "recording" | "stopping" | "uploading";
+type RecordingMode = "video" | "audio";
 
 type ProcessSummary = {
   id: string;
@@ -108,6 +109,7 @@ export function Dashboard() {
   const extId = resolvedExtId;
 
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
+  const [recordingMode, setRecordingMode] = useState<RecordingMode>("video");
   const [extensionAvailable, setExtensionAvailable] = useState<boolean | null>(null);
   const [statusText, setStatusText] = useState("");
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
@@ -209,8 +211,7 @@ export function Dashboard() {
 
     const completedAt = new Date().toISOString();
 
-    // Collect events from extension — attempt even if start reported failure,
-    // because the extension may have started capture via the popup path.
+    // Collect events from extension
     let rawEvents: RawEvent[] = [];
     let sessionId = createSessionId();
     if (extId) {
@@ -248,11 +249,14 @@ export function Dashboard() {
         body: formData,
       });
 
+      const body = (await response.json().catch(() => null)) as { processId?: string; error?: string } | null;
+
       if (!response.ok) {
-        throw new Error(`Upload failed with status ${response.status}`);
+        throw new Error(body?.error || `Upload failed with status ${response.status}`);
       }
 
-      const { processId } = await response.json();
+      const processId = body?.processId;
+      if (!processId) throw new Error("Server did not return a process ID.");
       setStatusText("Done. Opening results...");
       router.push(`/recording-complete?processId=${encodeURIComponent(processId)}`);
     } catch (error) {
@@ -265,7 +269,7 @@ export function Dashboard() {
     startedAtRef.current = null;
     eventCaptureRef.current = null;
     setResolution(null);
-  }, [extId, sourceTabId, router, stopStreamTracks]);
+  }, [extId, sourceTabId, router, stopStreamTracks, recordingMode]);
 
   // Keep stopRecordingRef in sync
   stopRecordingRef.current = stopRecording;
@@ -398,6 +402,7 @@ export function Dashboard() {
 
     recorder.start(1000);
     setRecordingState("recording");
+    setRecordingMode("video");
 
     const captureStatus = eventResult.started
       ? eventResult.tabsTracked > 0
@@ -410,6 +415,138 @@ export function Dashboard() {
       setStatusText(`Recording at ${settings.width}×${settings.height}.${captureStatus}${warningSuffix}`);
     } else {
       setStatusText(`Recording...${captureStatus}${warningSuffix}`);
+    }
+  }, [recordingState, extId, extensionAvailable, stopStreamTracks]);
+
+  const startAudioRecording = useCallback(async () => {
+    if (recordingState !== "idle") return;
+    setRecordingState("starting");
+    setStatusText("Choose what to record (tab/window/screen) in the picker...");
+
+    let displayStream: MediaStream;
+    try {
+      displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30, max: 30 } },
+        audio: true,
+      });
+    } catch {
+      setStatusText("Recording was cancelled or permission was denied.");
+      setRecordingState("idle");
+      return;
+    }
+
+    // Also capture microphone audio for transcription
+    let micStream: MediaStream | null = null;
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      // Proceed without mic — tab/system audio may still be available
+    }
+
+    // Combine display + mic audio tracks into one stream
+    const combinedTracks = [...displayStream.getVideoTracks()];
+    const audioContext = new AudioContext();
+    const destination = audioContext.createMediaStreamDestination();
+
+    for (const track of displayStream.getAudioTracks()) {
+      audioContext.createMediaStreamSource(new MediaStream([track])).connect(destination);
+    }
+    if (micStream) {
+      for (const track of micStream.getAudioTracks()) {
+        audioContext.createMediaStreamSource(new MediaStream([track])).connect(destination);
+      }
+    }
+    for (const track of destination.stream.getAudioTracks()) {
+      combinedTracks.push(track);
+    }
+
+    const stream = new MediaStream(combinedTracks);
+    streamRef.current = stream;
+    chunksRef.current = [];
+    startedAtRef.current = new Date().toISOString();
+
+    // Start event capture via extension
+    let eventResult = {
+      started: false,
+      ok: false,
+      tabsTracked: 0,
+      warning: null as string | null,
+    };
+    if (extId) {
+      try {
+        const res = await sendExtensionMessage(extId, {
+          action: "startEventCapture",
+          startedAt: startedAtRef.current,
+        });
+        eventResult = {
+          started: true,
+          ok: Boolean(res.ok),
+          tabsTracked: Number(res.tabsTracked) || 0,
+          warning: typeof res.warning === "string" ? res.warning : null,
+        };
+        if (!extensionAvailable) setExtensionAvailable(true);
+      } catch (err) {
+        console.warn("[Dashboard] Failed to start event capture via extension:", err);
+      }
+    }
+    eventCaptureRef.current = eventResult;
+
+    const [videoTrack] = displayStream.getVideoTracks();
+    const settings = videoTrack?.getSettings();
+    if (settings?.width && settings?.height) {
+      setResolution({ width: settings.width, height: settings.height });
+    }
+
+    const mimeType = getBestMimeType();
+    const recorder = new MediaRecorder(stream, { mimeType });
+    recorderRef.current = recorder;
+
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) {
+        chunksRef.current.push(event.data);
+      }
+    };
+
+    recorder.onerror = () => {
+      setStatusText("Recording failed. Try again.");
+      setRecordingState("idle");
+      stopStreamTracks();
+      if (micStream) {
+        for (const t of micStream.getTracks()) t.stop();
+      }
+      void audioContext.close();
+      recorderRef.current = null;
+      chunksRef.current = [];
+    };
+
+    // Stop recording if any track ends (e.g. user stops sharing)
+    for (const track of displayStream.getTracks()) {
+      track.onended = () => {
+        if (recorderRef.current && recorderRef.current.state === "recording") {
+          stopRecordingRef.current?.();
+        }
+        if (micStream) {
+          for (const t of micStream.getTracks()) t.stop();
+        }
+        void audioContext.close();
+      };
+    }
+
+    recorder.start(1000);
+    setRecordingState("recording");
+    setRecordingMode("audio");
+
+    const micStatus = micStream ? " Mic on." : " Mic unavailable.";
+    const captureStatus = eventResult.started
+      ? eventResult.tabsTracked > 0
+        ? ` Activity tracking on across ${eventResult.tabsTracked} tab(s).`
+        : " Activity tracking is waiting for a capturable tab."
+      : " Activity tracking is off (no extension).";
+    const warningSuffix = eventResult.warning ? ` ${eventResult.warning}` : "";
+    if (settings?.width && settings?.height) {
+      setStatusText(`Recording at ${settings.width}×${settings.height}.${micStatus}${captureStatus}${warningSuffix}`);
+    } else {
+      setStatusText(`Recording...${micStatus}${captureStatus}${warningSuffix}`);
     }
   }, [recordingState, extId, extensionAvailable, stopStreamTracks]);
 
@@ -426,7 +563,7 @@ export function Dashboard() {
             <>
               <div className={styles.recordingIndicator}>
                 <span className={styles.recordingDot} />
-                <span>Recording in progress</span>
+                <span>{recordingMode === "audio" ? "Recording with audio" : "Recording in progress"}</span>
               </div>
               <h1 className={styles.heroTitle}>
                 {resolution
@@ -460,11 +597,15 @@ export function Dashboard() {
                   disabled={isBusy}
                 >
                   <Video size={15} />
-                  <span>
-                    {extensionAvailable === false && !isBusy
-                      ? "Record Screen"
-                      : "Record in Chrome"}
-                  </span>
+                  <span>Video</span>
+                </button>
+                <button
+                  className={styles.ctaPrimary}
+                  onClick={startAudioRecording}
+                  disabled={isBusy}
+                >
+                  <Mic size={15} />
+                  <span>Video & Audio</span>
                 </button>
                 <button
                   className={styles.ctaSecondary}
@@ -472,13 +613,13 @@ export function Dashboard() {
                   onClick={() => uploadInputRef.current?.click()}
                 >
                   <Upload size={15} />
-                  <span>Upload Recording</span>
+                  <span>Upload</span>
                 </button>
               </div>
               <input
                 ref={uploadInputRef}
                 type="file"
-                accept="video/*"
+                accept="video/*,audio/*"
                 hidden
                 onChange={handleUploadInputChange}
               />
