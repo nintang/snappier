@@ -1,94 +1,92 @@
 # Snappier
 
-Record, automate, and replay browser workflows, snappier than Zapier.
+## Inspiration
 
-Snappier lets you:
-- Capture a browser screen recording (or upload one).
-- Generate an **AI Action Summary** from the recording.
-- Generate an **executable workflow graph** backed by Composio toolkits.
-- Run the workflow via the Workflow SDK (server-side orchestration), with logs + step status.
+Most people can't automate their work because automation tools require programming skills. You need to understand APIs, data mapping, and conditional logic. Meanwhile, those same people teach their coworkers how to do things all the time by just showing them. We wanted to make automation work the way humans naturally teach: by demonstration, not configuration.
 
-## Product Flow (Local)
-1. Open `http://localhost:3000/start` and capture a recording (screen share prompt) or upload a file.
-2. After upload completes you land on `Recording Complete`, then open the studio at `/studio/:processId`.
-3. In the studio, use **AI Action Summary** (timeline of inferred steps) and **Generated Workflow** (click `Generate Flow`, connect required apps, then run).
+## What it does
 
-## Tech Stack
-- Next.js 15 / React 19
-- Auth: Clerk
-- AI: Vercel AI SDK + AI Gateway (`AI_GATEWAY_API_KEY`)
-- Integrations: Composio (toolkit discovery + OAuth connection + tool router)
-- Storage: Cloudflare R2 (direct video uploads) with a local `.process-store/` fallback for JSON/runs
-- Orchestration: `workflow` SDK (`workflow/next`, `workflow/api`)
-- Tests: Vitest
+Snappier turns screen recordings into automated workflows in 3 steps:
 
-## Local Development
-### Prereqs
-- Node.js 18+ (20+ recommended)
+1. **Record** — Perform your workflow once in the browser. Our Chrome extension captures everything (e.g., scrape LinkedIn → add to Google Sheets → send Slack message)
+2. **Generate** — AI watches the video and builds the automation. Gemini extracts what you did, Claude figures out the API calls, and we map it to 100+ SaaS tools via Composio
+3. **Run** — One click executes the entire workflow across your connected apps. Run it again anytime, or schedule it automatically
 
-### Install
-```bash
-npm install
-```
+No drag-and-drop builders. No field mapping. Just show us once and we automate it forever.
 
-### Environment Variables
-Create `.env.local` (values omitted here).
+## How we built it
 
-Required for the app UI:
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
-- `CLERK_SECRET_KEY`
-- `NEXT_PUBLIC_CLERK_SIGN_IN_URL` (typically `/sign-in`)
-- `NEXT_PUBLIC_CLERK_SIGN_UP_URL` (typically `/sign-up`)
-- `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL` (typically `/start`)
-- `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` (typically `/start`)
+**Frontend**: Next.js 15 + React 19 + TypeScript + Tailwind CSS + React Flow (interactive workflow graphs)
 
-Required for workflow generation/execution:
-- `COMPOSIO_API_KEY`
-- `AI_GATEWAY_API_KEY`
+**AI Pipeline**:
+- Google Gemini (gemini-3-pro-preview) for multimodal video understanding. Analyzes recordings frame-by-frame to extract structured steps with intent, confidence scores, and timestamps
+- Claude Haiku for fast intent summarization and noise filtering to remove accidental clicks
+- Claude Sonnet for workflow execution reasoning with tool-use calling
+- OpenAI Whisper for audio transcription for narrated workflows
+- Vercel AI SDK as unified interface for all LLMs with structured output (Zod schemas)
 
-Required for in-browser recording + direct upload (Dashboard uses signed R2 uploads):
-- `R2_ACCOUNT_ID`
-- `R2_ACCESS_KEY_ID`
-- `R2_SECRET_ACCESS_KEY`
-- `R2_BUCKET_NAME`
+**Integrations**:
+- Composio provides 100+ pre-built SaaS tool integrations with OAuth and tool-calling APIs
+- Cloudflare R2 for scalable video storage
+- Clerk for user authentication
+- Chrome Extension: Manifest V3 extension that captures screen video (WebM) + granular DOM events (clicks, keyboard, navigation)
 
-Optional (video analysis):
-- `GEMINI_API_KEY`
-- `GEMINI_VIDEO_MODEL` (defaults to a video-capable Gemini model; override as needed)
+**Architecture**: Multi-modal step extraction (AI vision + DOM events + audio) → Intent summarization → Tool detection via URL pattern matching → Workflow generation → Composio execution with full audit logs
 
-### Run
-```bash
-npm run dev
-```
+## Challenges we ran into
 
-App URL: `http://localhost:3000`
+- **Video understanding reliability** – Getting Gemini to consistently extract structured steps from noisy screen recordings took extensive prompt engineering and low-temperature sampling (0.2)
+- **Intent vs. action gap** – Users click buttons in the browser, but workflows need to call APIs. Bridging "clicked the blue button" to "send_email via Gmail API" required semantic reasoning with Claude
+- **Noise filtering** – We didn't realize how many accidental clicks, scrolls, and micro-adjustments users make. Our AI had to learn to ignore 80% of recorded actions
+- **OAuth at scale** – Managing connections across 100+ SaaS tools (each with different auth flows) was only feasible thanks to Composio's abstraction layer
+- **Real-time workflow editing** – Keeping the React Flow graph, step list, and video player synchronized while the user edits was a complex state management challenge
 
-### Storage Notes
-- Process metadata + runs are stored via `lib/storage-backend.ts`.
-- If R2 is configured, the app stores data in R2.
-- Otherwise it falls back to a local folder: `.process-store/`.
-- The `/api/process/upload-url` endpoint requires R2; without it, the dashboard’s in-browser recording upload path will return `503`.
+## Accomplishments that we're proud of
 
-## Key Routes
-- `GET /start`: dashboard (record/upload, recent runs)
-- `GET /connections`: connect Composio toolkits
-- `GET /studio/:processId`: studio (summary, generated workflow, run)
-- `GET /runs`: run history
+- **Multi-modal AI fusion** – We combined video, DOM events, and audio into a single coherent understanding. Each modality validates the others (if Gemini sees a click AND the DOM recorded a click, high confidence)
+- **End-to-end working demo** – From recording to execution, the full pipeline works. You can actually record a workflow and run it against real SaaS APIs
+- **Intent-aware automation** – We don't just replay mechanical actions. Snappier understands what you were trying to accomplish and finds the best API-level way to do it
+- **Control flow detection** – Our AI detects loops ("for each row in this spreadsheet...") and conditionals, not just linear sequences
+- **Production-ready architecture** – Cloudflare R2 storage, Clerk auth, comprehensive test suite (Vitest), type-safe throughout
 
-## Tests
-```bash
-npm test
-```
+## What we learned
 
-Note: if `COMPOSIO_API_KEY` is not set, some tests may log Composio SDK warnings while still passing.
+- **Multimodal > unimodal** – Video analysis alone misses context. DOM events alone can't infer intent. Audio alone is ambiguous. Together, they're powerful.
+- **Low-temperature LLMs are essential** – For structured extraction, we needed temperature=0.2 or lower. Creativity kills reliability here.
+- **Tool abstractions unlock scale** – Building 100+ integrations from scratch would've been impossible. Composio's tool-calling abstraction made it feasible.
+- **Users are noisy** – Humans don't realize how many random clicks, back-buttons, and scrolls they do. Filtering signal from noise is 80% of the challenge.
+- **Video-first is fundamentally different** – Teaching by demonstration feels more natural than form-based builders. It's how we teach humans; why not computers?
 
-## Gemini Video Understanding Demo
-1. Add `GEMINI_API_KEY=...` to `.env.local`.
-2. Run the app and open `http://localhost:3000/video-understanding-demo`.
-3. Upload a short screen recording and click **Analyze Video**.
-4. (Optional) Set `GEMINI_VIDEO_MODEL=...` to override the default model.
+## What's next for Snappier
 
-This demo uses the Gemini File API upload + analysis and returns structured step output:
-`{ title, intent, ui_action, target, evidence, start_timestamp, end_timestamp, confidence, page_url }`.
+- **Runtime control flow** – Execute loops and conditionals, not just detect them
+- **Scheduled workflows** – Cron-style automation (run every morning, every week, etc.)
+- **Team collaboration** – Share workflow libraries across organizations
+- **Workflow marketplace** – Discover and remix workflows from the community
+- **Mobile recording** – iOS/Android screen recording support
+- **Advanced parameter inference** – Better extraction of dynamic values (names, emails, dates) from recordings
+- **Multi-step editing** – Visual graph editor to rearrange, add, or remove steps post-recording
 
-The same analyzer is used by the main ingestion flow (`POST /api/process/complete`) when a video is available.
+## Built With
+
+- ai
+- anthropic-claude-(workflow-planning-&-execution)
+- api
+- chrome
+- clerk
+- cloudflare
+- composio
+- extensions
+- framer-motion-ai/llm:-google-gemini-(video-understanding)
+- gemini
+- openai-whisper-(transcription)
+- r2
+- react-19
+- react-flow
+- saas
+- sdk
+- tailwind-css
+- typescript
+- vercel
+- vitest
+- zod
