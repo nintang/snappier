@@ -1,9 +1,10 @@
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { getProcessStoreBaseDir } from "@/lib/process-store-dir";
 import type { GeneratedWorkflowModel } from "@/lib/workflow-model";
 
-const STORE_DIR = path.join(process.cwd(), ".process-store", "generated-workflows");
+const STORE_DIR = path.join(getProcessStoreBaseDir(), "generated-workflows");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

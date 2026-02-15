@@ -1,6 +1,8 @@
 import { mkdir, readFile, readdir, writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 
+import { getProcessStoreBaseDir } from "@/lib/process-store-dir";
+
 export interface StorageBackend {
   putText(key: string, content: string): Promise<void>;
   getText(key: string): Promise<string | null>;
@@ -219,7 +221,7 @@ function isNoSuchKey(err: unknown): boolean {
 // Local filesystem backend (development fallback)
 // ---------------------------------------------------------------------------
 
-const BASE_DIR = path.join(process.cwd(), ".process-store");
+const BASE_DIR = getProcessStoreBaseDir();
 
 function keyToFilePath(key: string): string {
   if (key.startsWith("processes/")) {
