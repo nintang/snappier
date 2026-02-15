@@ -158,4 +158,30 @@ describe("planGeneratedWorkflow", () => {
       expect(model.edges[i]?.target).toBe(model.nodes[i + 1]?.id);
     }
   });
+
+  it("does not synthesize loops without LLM loopGroup tags", async () => {
+    const payload = JSON.parse(
+      JSON.stringify(RECORDED_SCREEN_OUTPUT_FIXTURE)
+    ) as ProcessPayload;
+    payload.aiSteps = [
+      { kind: "Click", title: "Open result", description: "Open result row 1" },
+      { kind: "Type", title: "Copy title", description: 'Copy title into "notes"' },
+      { kind: "Click", title: "Open result", description: "Open result row 2" },
+      { kind: "Type", title: "Copy title", description: 'Copy title into "notes"' },
+    ];
+    payload.analysis = createDefaultProcessAnalysisState({
+      hasVideo: Boolean(payload.video),
+      hasAiSteps: true,
+    });
+
+    const model = await planGeneratedWorkflow({
+      processId: "process-loop",
+      payload,
+      fetchTools: async () => [],
+    });
+
+    const loopNode = model.nodes.find((node) => node.nodeType === "loop_for_each");
+    expect(loopNode).toBeUndefined();
+    expect(model.edges.every((edge) => edge.kind === "sequence")).toBe(true);
+  });
 });
