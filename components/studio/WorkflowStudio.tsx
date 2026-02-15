@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
 import { StudioHeader } from "../ui/StudioHeader";
@@ -105,6 +105,21 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [generateElapsedSeconds, setGenerateElapsedSeconds] = useState(0);
   const [generatedActiveStepId, setGeneratedActiveStepId] = useState("");
   const [analysisActionPending, setAnalysisActionPending] = useState(false);
+  const [tools, setTools] = useState<DetectedTool[]>([]);
+
+  const loadDetectedTools = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/process/${encodeURIComponent(workflowId)}/detected-tools`, {
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error("fetch failed");
+      const data = (await res.json()) as { tools: DetectedTool[] };
+      setTools(data.tools);
+    } catch {
+      // silent — tools just show as empty
+      setTools([]);
+    }
+  }, [workflowId]);
 
   useEffect(() => {
     if (!generatePending) {
@@ -144,6 +159,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       setGeneratedLoading(true);
       setGeneratedError(null);
       setGeneratedWorkflow(null);
+      setTools([]);
 
       // Fire both fetches in parallel so neither blocks the other
       const processPromise = fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
@@ -289,19 +305,11 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const activeStep = panelMode === "summary" ? activeStepId : generatedActiveStepId;
   const analysis: ProcessAnalysisState | null = processData?.analysis ?? null;
 
-  const [tools, setTools] = useState<DetectedTool[]>([]);
-
   useEffect(() => {
-    if (!processData) return;
-    let canceled = false;
-    fetch(`/api/process/${encodeURIComponent(workflowId)}/detected-tools`)
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("fetch failed"))))
-      .then((data: { tools: DetectedTool[] }) => {
-        if (!canceled) setTools(data.tools);
-      })
-      .catch(() => { /* silent — tools just show as empty */ });
-    return () => { canceled = true; };
-  }, [processData, workflowId]);
+    if (!generatedWorkflow) return;
+    if (generatedWorkflow.nodes.length === 0) return;
+    void loadDetectedTools();
+  }, [generatedWorkflow, loadDetectedTools]);
 
   // Load cached connections instantly, then verify against Composio
   useEffect(() => {
