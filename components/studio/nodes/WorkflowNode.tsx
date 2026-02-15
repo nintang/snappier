@@ -10,6 +10,11 @@ import {
   Paperclip,
   FileSearch,
   Table,
+  Repeat,
+  Split,
+  GitBranch,
+  Flag,
+  CircleStop,
 } from "lucide-react";
 import { buildLogoDevImageUrl, getLogoDevLookup } from "@/lib/logo-dev";
 import styles from "./WorkflowNode.module.css";
@@ -19,6 +24,7 @@ type WorkflowNodeData = {
   description: string;
   index: number;
   toolId?: string | null;
+  nodeType?: string | null;
 };
 
 const KIND_CONFIG: Record<string, { color: string; bg: string; icon: typeof Globe }> = {
@@ -28,10 +34,27 @@ const KIND_CONFIG: Record<string, { color: string; bg: string; icon: typeof Glob
   Attach: { color: "#EA580C", bg: "#FFF7ED", icon: Paperclip },
   Extract: { color: "#7C3AED", bg: "#F5F3FF", icon: FileSearch },
   Action: { color: "#16A34A", bg: "#F0FDF4", icon: Table },
+  Loop: { color: "#2563EB", bg: "#EFF6FF", icon: Repeat },
+  Condition: { color: "#DC2626", bg: "#FEF2F2", icon: Split },
+  Transform: { color: "#7C3AED", bg: "#F5F3FF", icon: GitBranch },
+  Trigger: { color: "#EA580C", bg: "#FFF7ED", icon: Flag },
+  End: { color: "#57534E", bg: "#F5F5F4", icon: CircleStop },
 };
 
 export function WorkflowNode({ data }: NodeProps & { data: WorkflowNodeData }) {
-  const config = KIND_CONFIG[data.kind] ?? KIND_CONFIG.Navigate;
+  const kindForDisplay =
+    data.nodeType === "loop_for_each" || data.nodeType === "loop_while"
+      ? "Loop"
+      : data.nodeType === "condition"
+        ? "Condition"
+        : data.nodeType === "transform"
+          ? "Transform"
+          : data.nodeType === "trigger"
+            ? "Trigger"
+            : data.nodeType === "end"
+              ? "End"
+              : data.kind;
+  const config = KIND_CONFIG[kindForDisplay] ?? KIND_CONFIG.Navigate;
   const Icon = config.icon;
   const [logoFailed, setLogoFailed] = useState(false);
   const logoLookup = useMemo(() => getLogoDevLookup({ toolId: data.toolId, kind: data.kind }), [
@@ -78,7 +101,7 @@ export function WorkflowNode({ data }: NodeProps & { data: WorkflowNodeData }) {
       </div>
       <div className={styles.info}>
         <span className={styles.label} style={{ color: config.color }}>
-          {data.kind}
+          {kindForDisplay}
         </span>
         <span className={styles.desc}>{data.description}</span>
       </div>
