@@ -530,7 +530,7 @@ export function Dashboard() {
               </Link>
             </div>
             <div className={styles.recordingsList}>
-              {recentRecordings.map((recording) => {
+              {recentRecordings.slice(0, 3).map((recording) => {
                 const statusUI = getRecordingStatusUI(recording.status);
                 const duration = formatDuration(recording.startedAt, recording.completedAt);
                 return (

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildGeneratedWorkflowSteps,
   buildRecordingTimestamps,
   findActiveTimestampId,
   type WorkflowStep,
 } from "@/lib/process-presenter";
+import type { ProcessPayload } from "@/lib/process-store";
 
 describe("buildRecordingTimestamps", () => {
   it("builds start/end intervals from ordered steps and keeps last interval non-zero", () => {
@@ -90,5 +92,66 @@ describe("findActiveTimestampId", () => {
     expect(findActiveTimestampId(timestamps, 1000)).toBe("b");
     expect(findActiveTimestampId(timestamps, 2500)).toBe("b");
     expect(findActiveTimestampId(timestamps, 3000)).toBe("c");
+  });
+});
+
+describe("buildGeneratedWorkflowSteps", () => {
+  it("maps deterministic plan steps into display steps", () => {
+    const payload: ProcessPayload = {
+      sourceTabId: 1,
+      startedAt: "2026-02-14T00:00:00.000Z",
+      completedAt: "2026-02-14T00:01:00.000Z",
+      note: "test",
+      video: null,
+      activities: [],
+      aiSteps: null,
+      trace: {
+        version: "2.0",
+        sessionId: "session-1",
+        startedAt: "2026-02-14T00:00:00.000Z",
+        completedAt: "2026-02-14T00:01:00.000Z",
+        rawEvents: [],
+        semanticActions: [],
+        stats: {
+          tabCount: 1,
+          eventCount: 0,
+          navigationCount: 0,
+          keyboardCount: 0,
+          domSummaryCount: 0,
+        },
+        deterministicPlan: {
+          version: "1.0",
+          generatedAt: "2026-02-14T00:01:00.000Z",
+          tabIds: [1],
+          steps: [
+            { stepId: "d1", type: "tab.ensure", tabId: 1, initialUrl: "https://example.com" },
+            { stepId: "d2", type: "click", tabId: 1, selector: "button.save" },
+            { stepId: "d3", type: "press", tabId: 1, key: "Enter", selector: "input[name=\"q\"]" },
+          ],
+          unavailableReason: null,
+        },
+      },
+    };
+
+    const steps = buildGeneratedWorkflowSteps(payload);
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toMatchObject({ id: "d1", kind: "Tab" });
+    expect(steps[1]).toMatchObject({ id: "d2", kind: "Click" });
+    expect(steps[2]).toMatchObject({ id: "d3", kind: "Press" });
+  });
+
+  it("returns empty when deterministic plan is missing", () => {
+    const payload: ProcessPayload = {
+      sourceTabId: null,
+      startedAt: "2026-02-14T00:00:00.000Z",
+      completedAt: "2026-02-14T00:00:30.000Z",
+      note: "test",
+      video: null,
+      activities: [],
+      aiSteps: null,
+      trace: null,
+    };
+
+    expect(buildGeneratedWorkflowSteps(payload)).toEqual([]);
   });
 });

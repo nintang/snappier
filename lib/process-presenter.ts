@@ -15,6 +15,10 @@ export type WorkflowStep = {
   endMs: number;
 };
 
+type DeterministicPlanStep = NonNullable<
+  NonNullable<NonNullable<ProcessPayload["trace"]>["deterministicPlan"]>["steps"]
+>[number];
+
 export type RecordingTimestamp = {
   id: string;
   seconds: number;
@@ -202,6 +206,65 @@ function toStepFromAi(step: AiWorkflowStep, index: number): WorkflowStep {
   };
 }
 
+function toGeneratedKind(step: DeterministicPlanStep) {
+  switch (step.type) {
+    case "tab.ensure":
+    case "tab.activate":
+      return "Tab";
+    case "goto":
+      return "Navigate";
+    case "click":
+      return "Click";
+    case "fill":
+      return "Type";
+    case "press":
+      return "Press";
+    case "submit":
+      return "Submit";
+    default:
+      return "Action";
+  }
+}
+
+function toGeneratedDescription(step: DeterministicPlanStep) {
+  switch (step.type) {
+    case "tab.ensure":
+      return step.initialUrl
+        ? `Ensure tab ${step.tabId} starts at ${cleanText(step.initialUrl, "the initial URL", 140)}`
+        : `Ensure tab ${step.tabId} exists`;
+    case "tab.activate":
+      return `Activate tab ${step.tabId}`;
+    case "goto":
+      return `Navigate tab ${step.tabId} to ${cleanText(step.url, "the destination URL", 160)}`;
+    case "click":
+      return `Click ${cleanText(step.selector, "target element", 180)} in tab ${step.tabId}`;
+    case "fill":
+      return `Set ${cleanText(step.selector, "input field", 140)} to "${cleanText(step.value, "", 80)}"`;
+    case "press":
+      return step.selector
+        ? `Press ${cleanText(step.key, "key", 40)} on ${cleanText(step.selector, "target field", 160)}`
+        : `Press ${cleanText(step.key, "key", 40)} in tab ${step.tabId}`;
+    case "submit":
+      return step.selector
+        ? `Submit form at ${cleanText(step.selector, "target form", 160)}`
+        : `Submit form in tab ${step.tabId}`;
+    default:
+      return "Generated workflow step";
+  }
+}
+
+function toStepFromGenerated(step: DeterministicPlanStep, index: number): WorkflowStep {
+  const startMs = index * 1000;
+  return {
+    id: step.stepId || `generated-${index + 1}`,
+    kind: toGeneratedKind(step),
+    description: toGeneratedDescription(step),
+    enabled: true,
+    startMs,
+    endMs: startMs + 1000,
+  };
+}
+
 export function buildWorkflowSteps(payload: ProcessPayload, maxSteps = 1000): WorkflowStep[] {
   const aiSteps = payload.aiSteps;
   if (aiSteps && aiSteps.length > 0) {
@@ -217,6 +280,12 @@ export function buildWorkflowSteps(payload: ProcessPayload, maxSteps = 1000): Wo
   return payload.activities.slice(0, maxSteps).map((activity, index) => {
     return toStepFromActivity(activity, index, startedAtMs);
   });
+}
+
+export function buildGeneratedWorkflowSteps(payload: ProcessPayload, maxSteps = 1000): WorkflowStep[] {
+  const generatedSteps = payload.trace?.deterministicPlan?.steps ?? [];
+  if (generatedSteps.length === 0) return [];
+  return generatedSteps.slice(0, maxSteps).map(toStepFromGenerated);
 }
 
 export function formatClockTime(totalSeconds: number) {

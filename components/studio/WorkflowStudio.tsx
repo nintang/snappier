@@ -40,6 +40,7 @@ type WorkflowStudioProps = {
 
 type LoadState = "loading" | "ready" | "error";
 type RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+type StudioPanelMode = "summary" | "generated";
 
 type RunStartResponse = {
   runId: string;
@@ -90,6 +91,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [activeRunDetail, setActiveRunDetail] = useState<RunDetailResponse | null>(null);
   const [openedSessionUrl, setOpenedSessionUrl] = useState<string | null>(null);
   const [connections, setConnections] = useState<Record<string, boolean>>({});
+  const [panelMode, setPanelMode] = useState<StudioPanelMode>("summary");
 
   const [aiStepsLoading, setAiStepsLoading] = useState(false);
 
@@ -180,7 +182,9 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   );
 
   const draft = useWorkflowDraft(workflowId, serverSteps, serverTitle);
-  const { steps, title, view, activeStepId: activeStep } = draft;
+  const { steps: summarySteps, title, activeStepId } = draft;
+  const activeSteps = panelMode === "summary" ? summarySteps : [];
+  const activeStep = panelMode === "summary" ? activeStepId : "";
 
   const tools = useMemo(() => {
     if (!processData) return [];
@@ -214,7 +218,11 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     allConnected ? "connected" : connectedCount === 0 ? "disconnected" : "partial";
   const hasMissingConnections = tools.length > 0 && !allConnected;
   const videoOffsetMs = processData?.trace?.videoOffsetMs ?? 0;
-  const recordingTimestamps = buildRecordingTimestamps(steps, steps.length, videoOffsetMs);
+  const recordingTimestamps = buildRecordingTimestamps(
+    summarySteps,
+    summarySteps.length,
+    videoOffsetMs
+  );
   const isActiveRunTerminal = Boolean(
     activeRunDetail &&
       (activeRunDetail.status === "succeeded" ||
@@ -286,7 +294,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   }, [activeRunId, openedSessionUrl]);
 
   const handleRunWorkflow = async () => {
-    if (runPending || isRunInFlight || hasMissingConnections || steps.length === 0) return;
+    if (runPending || isRunInFlight || hasMissingConnections || summarySteps.length === 0) return;
 
     setRunPending(true);
     setRunStatusText("Starting deterministic workflow replay...");
@@ -366,7 +374,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         connectionStatus={connectionStatus}
         connectionCount={{ connected: connectedCount, total: tools.length }}
         onRunWorkflow={handleRunWorkflow}
-        runDisabled={runPending || isRunInFlight || hasMissingConnections || steps.length === 0}
+        runDisabled={runPending || isRunInFlight || hasMissingConnections || summarySteps.length === 0}
         runLabel={runPending ? "Starting..." : isRunInFlight ? "Running..." : "Run Workflow"}
         hasDraft={draft.hasDraft}
         onResetDraft={draft.resetDraft}
@@ -410,21 +418,21 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         />
         <div className={styles.centerPanel}>
           <StepsPanel
-            steps={steps}
+            panelMode={panelMode}
+            onPanelModeChange={setPanelMode}
+            steps={summarySteps}
             activeStep={activeStep}
             onSelectStep={draft.setActiveStepId}
-            view={view}
-            onViewChange={draft.setView}
             onUpdateStep={draft.updateStep}
             aiLoading={aiStepsLoading}
           />
-          {view === "graph" && (
+          {panelMode === "generated" && (
             <div className={styles.graphContainer}>
-              <WorkflowGraph steps={steps} workflowId={workflowId} />
+              <WorkflowGraph steps={[]} workflowId={`${workflowId}:generated-empty`} />
             </div>
           )}
         </div>
-        <VariableDrawer activeStep={steps.find((step) => step.id === activeStep)} />
+        <VariableDrawer activeStep={activeSteps.find((step) => step.id === activeStep)} />
       </div>
     </div>
   );
