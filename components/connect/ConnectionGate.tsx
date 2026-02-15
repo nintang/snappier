@@ -284,11 +284,6 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
 
   const getTotalPages = (toolCount: number) => Math.ceil(toolCount / itemsPerPage);
 
-  const connectedCount = useMemo(
-    () => allTools.reduce((count, tool) => count + (tool.connected ? 1 : 0), 0),
-    [allTools],
-  );
-
   const requiredTotal = useMemo(
     () => allTools.reduce((count, tool) => count + (tool.required ? 1 : 0), 0),
     [allTools],
@@ -384,7 +379,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                 Studio
               </Link>
             )}
-            <Link href="/runs" className={styles.navLink}>Runs</Link>
+            <Link href="/runs" className={styles.navLink}>Workflows</Link>
             <span className={`${styles.navLink} ${styles.navLinkActive}`}>Connections</span>
           </nav>
         </div>
@@ -459,14 +454,6 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                 </div>
               )}
 
-              {connectedCount > 0 && (
-                <div className={styles.statsSimple}>
-                  <span className={styles.statChip}>
-                    <span className={styles.statDotConnected} />
-                    {connectedCount} Connected
-                  </span>
-                </div>
-              )}
 
               {!globalMode && (
                 <div className={styles.workflowCtaRow}>

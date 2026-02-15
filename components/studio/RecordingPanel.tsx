@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Play } from "lucide-react";
 import {
   findActiveTimestampId,
@@ -16,6 +16,9 @@ type RecordingPanelProps = {
 };
 
 const AUTO_SCROLL_DEBOUNCE_MS = 250;
+const MIN_WIDTH = 260;
+const MAX_WIDTH = 600;
+const DEFAULT_WIDTH = 340;
 
 export function RecordingPanel({
   processId,
@@ -30,6 +33,8 @@ export function RecordingPanel({
   });
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSeconds, setCurrentSeconds] = useState(0);
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  const [isDragging, setIsDragging] = useState(false);
 
   useEffect(() => {
     setIsPlaying(false);
@@ -99,61 +104,96 @@ export function RecordingPanel({
     lastAutoScrollRef.current = { id: activeTimestampId, at: now };
   }, [activeTimestampId, isPlaying]);
 
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+
+    const startX = e.clientX;
+    const startWidth = width;
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      // Right edge: moving mouse right = wider
+      const delta = moveEvent.clientX - startX;
+      const newWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + delta));
+      setWidth(newWidth);
+    };
+
+    const handleMouseUp = () => {
+      setIsDragging(false);
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+  }, [width]);
+
   return (
-    <div className={styles.panel}>
-      <div className={styles.fixedTop}>
-        <div className={styles.header}>
-          <span className={styles.label}>Original Recording</span>
+    <div className={styles.panel} style={{ width }}>
+      <div className={styles.panelContent}>
+        <div className={styles.fixedTop}>
+          <div className={styles.header}>
+            <span className={styles.label}>Original Recording</span>
+          </div>
+
+          <div
+            className={`${styles.videoPlayer} ${hasVideo ? styles.videoPlayerWithVideo : styles.videoPlayerPlaceholder}`}
+          >
+            {hasVideo ? (
+              <video
+                ref={videoRef}
+                className={styles.videoNative}
+                src={`/api/process/${encodeURIComponent(processId)}/video`}
+                preload="metadata"
+                playsInline
+                controls
+              />
+            ) : (
+              <div className={styles.playOverlay}>
+                <div className={styles.playBtn}>
+                  <Play size={24} fill="white" color="white" />
+                </div>
+                <span className={styles.playText}>No video available</span>
+              </div>
+            )}
+          </div>
         </div>
 
-        <div
-          className={`${styles.videoPlayer} ${hasVideo ? styles.videoPlayerWithVideo : styles.videoPlayerPlaceholder}`}
-        >
-          {hasVideo ? (
-            <video
-              ref={videoRef}
-              className={styles.videoNative}
-              src={`/api/process/${encodeURIComponent(processId)}/video`}
-              preload="metadata"
-              playsInline
-              controls
-            />
+        <div className={styles.timestamps}>
+          <span className={styles.timestampsLabel}>TIMESTAMPS</span>
+          {timestamps.length > 0 ? (
+            timestamps.map((ts) => (
+              <button
+                key={ts.id}
+                type="button"
+                className={`${styles.tsItem} ${activeTimestampId === ts.id ? styles.tsItemActive : ""}`}
+                onClick={() => jumpTo(ts.startMs / 1000)}
+                ref={(node) => {
+                  if (node) {
+                    timestampRefs.current.set(ts.id, node);
+                  } else {
+                    timestampRefs.current.delete(ts.id);
+                  }
+                }}
+              >
+                <span className={styles.tsTime}>{ts.timeLabel}</span>
+                <OverflowMarquee className={styles.tsLabel}>{ts.label}</OverflowMarquee>
+              </button>
+            ))
           ) : (
-            <div className={styles.playOverlay}>
-              <div className={styles.playBtn}>
-                <Play size={24} fill="white" color="white" />
-              </div>
-              <span className={styles.playText}>No video available</span>
-            </div>
+            <span className={styles.emptyTimestamps}>No captured actions</span>
           )}
         </div>
       </div>
 
-      <div className={styles.timestamps}>
-        <span className={styles.timestampsLabel}>TIMESTAMPS</span>
-        {timestamps.length > 0 ? (
-          timestamps.map((ts) => (
-            <button
-              key={ts.id}
-              type="button"
-              className={`${styles.tsItem} ${activeTimestampId === ts.id ? styles.tsItemActive : ""}`}
-              onClick={() => jumpTo(ts.startMs / 1000)}
-              ref={(node) => {
-                if (node) {
-                  timestampRefs.current.set(ts.id, node);
-                } else {
-                  timestampRefs.current.delete(ts.id);
-                }
-              }}
-            >
-              <span className={styles.tsTime}>{ts.timeLabel}</span>
-              <OverflowMarquee className={styles.tsLabel}>{ts.label}</OverflowMarquee>
-            </button>
-          ))
-        ) : (
-          <span className={styles.emptyTimestamps}>No captured actions</span>
-        )}
-      </div>
+      <div
+        className={`${styles.resizeHandle} ${isDragging ? styles.resizeHandleActive : ""}`}
+        onMouseDown={handleMouseDown}
+      />
     </div>
   );
 }
