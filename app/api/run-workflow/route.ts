@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { start } from "workflow/api";
 
 import { buildWorkflowSteps, inferSourceLabel, inferWorkflowName } from "@/lib/process-presenter";
 import { getProcessResult } from "@/lib/process-store";
 import { appendRunLog, createRun, markRunCompleted } from "@/lib/run-store";
 import { getGeneratedWorkflowDraft } from "@/lib/generated-workflow-store";
-import { executeWorkflow } from "@/lib/workflow-executor";
+import { executeGeneratedWorkflowRun } from "@/workflows/execute-generated-workflow";
 
 type RunWorkflowRequest = {
   processId?: string;
@@ -64,17 +65,18 @@ export async function POST(request: Request) {
       } action step(s).`
     );
 
-    void executeWorkflow({
+    const workflowRun = await start(executeGeneratedWorkflowRun, [{
       runId: run.id,
       processId,
       workflow: generatedWorkflow,
       entityId: userId,
-    }).catch((error) => {
-      console.error(`[run-workflow] background execution error for run ${run.id}:`, error);
-    });
+    }]);
+
+    await appendRunLog(run.id, `Workflow orchestration run started (${workflowRun.runId}).`);
 
     return NextResponse.json({
       runId: run.id,
+      workflowRunId: workflowRun.runId,
       processId,
       engine: run.engine,
       status: run.status,

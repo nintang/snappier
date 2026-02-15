@@ -10,7 +10,7 @@ const mocked = vi.hoisted(() => ({
   appendRunLog: vi.fn(),
   markRunCompleted: vi.fn(),
   getGeneratedWorkflowDraft: vi.fn(),
-  executeWorkflow: vi.fn(),
+  start: vi.fn(),
 }));
 
 vi.mock("@clerk/nextjs/server", () => ({
@@ -37,8 +37,12 @@ vi.mock("@/lib/generated-workflow-store", () => ({
   getGeneratedWorkflowDraft: mocked.getGeneratedWorkflowDraft,
 }));
 
-vi.mock("@/lib/workflow-executor", () => ({
-  executeWorkflow: mocked.executeWorkflow,
+vi.mock("workflow/api", () => ({
+  start: mocked.start,
+}));
+
+vi.mock("@/workflows/execute-generated-workflow", () => ({
+  executeGeneratedWorkflowRun: "executeGeneratedWorkflowRun",
 }));
 
 import { POST } from "@/app/api/run-workflow/route";
@@ -54,7 +58,7 @@ describe("POST /api/run-workflow", () => {
     mocked.appendRunLog.mockReset();
     mocked.markRunCompleted.mockReset();
     mocked.getGeneratedWorkflowDraft.mockReset();
-    mocked.executeWorkflow.mockReset();
+    mocked.start.mockReset();
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -91,7 +95,7 @@ describe("POST /api/run-workflow", () => {
       edges: [],
       unresolvedVariables: [],
     });
-    mocked.executeWorkflow.mockResolvedValue(undefined);
+    mocked.start.mockResolvedValue({ runId: "wf_run_1" });
 
     const response = await POST(
       new Request("http://localhost/api/run-workflow", {
@@ -102,12 +106,9 @@ describe("POST /api/run-workflow", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocked.executeWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({
-        runId: "run_1",
-        processId: "proc-1",
-        entityId: "user_123",
-      })
+    expect(mocked.start).toHaveBeenCalledWith(
+      "executeGeneratedWorkflowRun",
+      [expect.objectContaining({ runId: "run_1", processId: "proc-1", entityId: "user_123" })]
     );
   });
 });
