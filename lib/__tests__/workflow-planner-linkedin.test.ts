@@ -5,6 +5,9 @@ const mocked = vi.hoisted(() => ({
   createGateway: vi.fn(),
   detectToolsForProcess: vi.fn(),
   deriveToolkitSlugsFromUrls: vi.fn(),
+  getToolkitCatalogForLLM: vi.fn(),
+  getToolkits: vi.fn(),
+  composioGetRawComposioTools: vi.fn(),
 }));
 
 vi.mock("ai", () => ({
@@ -18,6 +21,16 @@ vi.mock("@ai-sdk/gateway", () => ({
 vi.mock("@/lib/tools", () => ({
   detectToolsForProcess: mocked.detectToolsForProcess,
   deriveToolkitSlugsFromUrls: mocked.deriveToolkitSlugsFromUrls,
+  getToolkitCatalogForLLM: mocked.getToolkitCatalogForLLM,
+  getToolkits: mocked.getToolkits,
+}));
+
+vi.mock("@/lib/composio", () => ({
+  composioClient: {
+    tools: {
+      getRawComposioTools: mocked.composioGetRawComposioTools,
+    },
+  },
 }));
 
 import type { ProcessPayload } from "@/lib/process-store";
@@ -75,6 +88,9 @@ describe("workflow planner: LinkedIn to Sheets real-world fixture", () => {
     process.env.AI_GATEWAY_API_KEY = "test-gateway-key";
 
     mocked.createGateway.mockReturnValue(() => "google/gemini-3-flash");
+    mocked.getToolkitCatalogForLLM.mockResolvedValue([]);
+    mocked.getToolkits.mockResolvedValue([]);
+    mocked.composioGetRawComposioTools.mockResolvedValue([]);
     mocked.detectToolsForProcess.mockResolvedValue([
       {
         id: "linkedin",
@@ -163,6 +179,9 @@ describe("workflow planner: LinkedIn to Sheets real-world fixture", () => {
     mocked.createGateway.mockReset();
     mocked.detectToolsForProcess.mockReset();
     mocked.deriveToolkitSlugsFromUrls.mockReset();
+    mocked.getToolkitCatalogForLLM.mockReset();
+    mocked.getToolkits.mockReset();
+    mocked.composioGetRawComposioTools.mockReset();
     process.env.AI_GATEWAY_API_KEY = previousApiGatewayKey;
   });
 
@@ -217,5 +236,406 @@ describe("workflow planner: LinkedIn to Sheets real-world fixture", () => {
       expect.arrayContaining([`${loopNodeId}.items`])
     );
     expect(model.metadata.reason.toLowerCase()).toContain("loop");
+  });
+});
+
+describe("workflow planner advanced LLM behaviors", () => {
+  beforeEach(() => {
+    process.env.AI_GATEWAY_API_KEY = "test-gateway-key";
+    mocked.createGateway.mockReturnValue(() => "google/gemini-3-flash");
+    mocked.detectToolsForProcess.mockResolvedValue([]);
+    mocked.deriveToolkitSlugsFromUrls.mockResolvedValue([]);
+    mocked.getToolkitCatalogForLLM.mockResolvedValue([]);
+    mocked.getToolkits.mockResolvedValue([]);
+    mocked.composioGetRawComposioTools.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    mocked.generateObject.mockReset();
+    mocked.createGateway.mockReset();
+    mocked.detectToolsForProcess.mockReset();
+    mocked.deriveToolkitSlugsFromUrls.mockReset();
+    mocked.getToolkitCatalogForLLM.mockReset();
+    mocked.getToolkits.mockReset();
+    mocked.composioGetRawComposioTools.mockReset();
+    process.env.AI_GATEWAY_API_KEY = previousApiGatewayKey;
+  });
+
+  it("detects multiple loop regions", async () => {
+    mocked.generateObject
+      .mockResolvedValueOnce({
+        object: {
+          goal: "Collect leads and company details.",
+          cleanedSteps: [
+            {
+              title: "Find prospects",
+              description: "Search LinkedIn prospects.",
+              intent: "Get profile candidates.",
+            },
+            {
+              title: "Read profile details",
+              description: "Read each profile.",
+              intent: "Gather lead fields.",
+              repeatGroup: "prospects",
+            },
+            {
+              title: "Append prospect row",
+              description: "Write each lead row.",
+              intent: "Persist lead rows.",
+              repeatGroup: "prospects",
+            },
+            {
+              title: "Find companies",
+              description: "Search company records.",
+              intent: "Get company candidates.",
+            },
+            {
+              title: "Append company row",
+              description: "Write each company row.",
+              intent: "Persist company rows.",
+              repeatGroup: "companies",
+            },
+            {
+              title: "Tag company row",
+              description: "Tag each company row.",
+              intent: "Finalize company rows.",
+              repeatGroup: "companies",
+            },
+          ],
+          assumptions: [],
+          droppedNoise: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        object: {
+          steps: [
+            {
+              title: "Find prospects",
+              description: "Search prospects",
+              toolIndex: 0,
+              inputs: {},
+            },
+            {
+              title: "Read profile",
+              description: "Read profile data",
+              toolIndex: 1,
+              loopGroup: "prospects",
+              inputs: {},
+            },
+            {
+              title: "Append prospect row",
+              description: "Write prospect row",
+              toolIndex: 2,
+              loopGroup: "prospects",
+              inputs: {},
+            },
+            {
+              title: "Find companies",
+              description: "Search companies",
+              toolIndex: 3,
+              inputs: {},
+            },
+            {
+              title: "Append company row",
+              description: "Write company row",
+              toolIndex: 4,
+              loopGroup: "companies",
+              inputs: {},
+            },
+            {
+              title: "Tag company row",
+              description: "Tag company row",
+              toolIndex: 5,
+              loopGroup: "companies",
+              inputs: {},
+            },
+          ],
+        },
+      });
+
+    const tools = [
+      {
+        slug: "LINKEDIN_SEARCH_PEOPLE",
+        name: "LinkedIn Search People",
+        description: "Search people.",
+        toolkitSlug: "linkedin",
+        inputSchema: { type: "object", properties: {} },
+      },
+      {
+        slug: "LINKEDIN_GET_PROFILE",
+        name: "LinkedIn Get Profile",
+        description: "Get profile data.",
+        toolkitSlug: "linkedin",
+        inputSchema: { type: "object", properties: {} },
+      },
+      {
+        slug: "GOOGLESHEETS_ADD_ROW",
+        name: "Google Sheets Add Row",
+        description: "Append row.",
+        toolkitSlug: "googlesheets",
+        inputSchema: { type: "object", properties: {} },
+      },
+      {
+        slug: "COMPANY_SEARCH",
+        name: "Company Search",
+        description: "Search company data.",
+        toolkitSlug: "apollo",
+        inputSchema: { type: "object", properties: {} },
+      },
+      {
+        slug: "GOOGLESHEETS_ADD_COMPANY_ROW",
+        name: "Google Sheets Add Company Row",
+        description: "Append company row.",
+        toolkitSlug: "googlesheets",
+        inputSchema: { type: "object", properties: {} },
+      },
+      {
+        slug: "GOOGLESHEETS_TAG_COMPANY_ROW",
+        name: "Google Sheets Tag Company Row",
+        description: "Tag company row.",
+        toolkitSlug: "googlesheets",
+        inputSchema: { type: "object", properties: {} },
+      },
+    ];
+
+    const payload = JSON.parse(
+      JSON.stringify(LINKEDIN_TO_SHEETS_RECORDING_FIXTURE)
+    ) as ProcessPayload;
+    const model = await planGeneratedWorkflow({
+      processId: "multi-loop-recording",
+      payload,
+      fetchTools: async () => tools,
+      now: new Date("2026-02-15T10:00:00.000Z"),
+    });
+
+    const loopNodes = model.nodes.filter((node) => node.nodeType === "loop_for_each");
+    expect(loopNodes).toHaveLength(2);
+    expect(model.edges.filter((edge) => edge.kind === "loop_body")).toHaveLength(2);
+    expect(model.edges.filter((edge) => edge.kind === "loop_done")).toHaveLength(2);
+  });
+
+  it("wires output bindings as expression defaults", async () => {
+    mocked.generateObject
+      .mockResolvedValueOnce({
+        object: {
+          goal: "Search and extract article details.",
+          cleanedSteps: [
+            {
+              title: "Search pages",
+              description: "Find pages to read.",
+              intent: "Get source URLs.",
+            },
+            {
+              title: "Extract content",
+              description: "Extract article body.",
+              intent: "Read article content.",
+            },
+          ],
+          assumptions: [],
+          droppedNoise: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        object: {
+          steps: [
+            {
+              title: "Search pages",
+              description: "Search pages for treehacks announcements",
+              toolIndex: 0,
+              inputs: {
+                query: "treehacks announcements",
+              },
+              outputBindings: [
+                {
+                  sourceField: "url",
+                  targetNodeId: "node-2",
+                  targetField: "url",
+                },
+              ],
+            },
+            {
+              title: "Extract content",
+              description: "Extract page details",
+              toolIndex: 1,
+              inputs: {},
+            },
+          ],
+        },
+      });
+
+    const payload = JSON.parse(
+      JSON.stringify(LINKEDIN_TO_SHEETS_RECORDING_FIXTURE)
+    ) as ProcessPayload;
+    const model = await planGeneratedWorkflow({
+      processId: "binding-recording",
+      payload,
+      fetchTools: async () => [
+        {
+          slug: "TAVILY_TAVILY_SEARCH",
+          name: "Tavily Search",
+          description: "Search the web.",
+          toolkitSlug: "tavily",
+          inputSchema: {
+            type: "object",
+            required: ["query"],
+            properties: {
+              query: { type: "string" },
+            },
+          },
+        },
+        {
+          slug: "TAVILY_TAVILY_EXTRACT",
+          name: "Tavily Extract",
+          description: "Extract URL content.",
+          toolkitSlug: "tavily",
+          inputSchema: {
+            type: "object",
+            required: ["url"],
+            properties: {
+              url: { type: "string" },
+            },
+          },
+        },
+      ],
+      now: new Date("2026-02-15T10:00:00.000Z"),
+    });
+
+    const extractNode = model.nodes.find((node) => node.id === "node-2");
+    expect(extractNode?.defaults.url).toBe("{{node-1.result.url}}");
+    expect(extractNode?.unresolvedInputs).not.toContain("url");
+    expect(model.variables.some((variable) => variable.key === "node-2.url" && variable.source === "expression")).toBe(true);
+  });
+
+  it("extracts multiple quoted values with smart key matching", async () => {
+    mocked.generateObject
+      .mockResolvedValueOnce({
+        object: {
+          goal: "Search and fetch a URL.",
+          cleanedSteps: [
+            {
+              title: "Search with URL",
+              description: 'Search for "treehacks founders" and open "https://treehacks.com".',
+              intent: "Use both query and URL values.",
+            },
+          ],
+          assumptions: [],
+          droppedNoise: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        object: {
+          steps: [
+            {
+              title: "Search with URL",
+              description: 'Search for "treehacks founders" and open "https://treehacks.com".',
+              toolIndex: 0,
+              inputs: {},
+            },
+          ],
+        },
+      });
+
+    const payload = JSON.parse(
+      JSON.stringify(LINKEDIN_TO_SHEETS_RECORDING_FIXTURE)
+    ) as ProcessPayload;
+    const model = await planGeneratedWorkflow({
+      processId: "quoted-values-recording",
+      payload,
+      fetchTools: async () => [
+        {
+          slug: "WEB_SEARCH_AND_FETCH",
+          name: "Web Search and Fetch",
+          description: "Search by query and fetch URL.",
+          toolkitSlug: "web",
+          inputSchema: {
+            type: "object",
+            required: ["query", "url"],
+            properties: {
+              query: { type: "string" },
+              url: { type: "string" },
+            },
+          },
+        },
+      ],
+      now: new Date("2026-02-15T10:00:00.000Z"),
+    });
+
+    const node = model.nodes[0];
+    expect(node?.defaults.query).toBe("treehacks founders");
+    expect(node?.defaults.url).toBe("https://treehacks.com");
+  });
+
+  it("reduces Tavily priority when app-specific toolkit is present", async () => {
+    mocked.deriveToolkitSlugsFromUrls.mockResolvedValue(["gmail"]);
+    mocked.composioGetRawComposioTools.mockResolvedValue([
+      {
+        slug: "TAVILY_TAVILY_SEARCH",
+        name: "Tavily Search",
+        description: "Search and extract web content.",
+        toolkit: { slug: "tavily" },
+        inputParameters: {
+          type: "object",
+          required: ["query"],
+          properties: { query: { type: "string" } },
+        },
+      },
+      {
+        slug: "GMAIL_FETCH_THREAD",
+        name: "Gmail Fetch Thread",
+        description: "Search inbox and fetch Gmail threads.",
+        toolkit: { slug: "gmail" },
+        inputParameters: {
+          type: "object",
+          required: ["query"],
+          properties: { query: { type: "string" } },
+        },
+      },
+    ]);
+    mocked.generateObject
+      .mockResolvedValueOnce({
+        object: {
+          goal: "Search inbox content.",
+          cleanedSteps: [
+            {
+              title: "Search inbox",
+              description: 'Search email content for "treehacks".',
+              intent: "Find message thread.",
+            },
+          ],
+          assumptions: [],
+          droppedNoise: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        object: {
+          steps: [
+            {
+              title: "Fetch thread",
+              description: "Fetch matching Gmail thread",
+              toolIndex: 0,
+              inputs: {},
+            },
+          ],
+        },
+      });
+
+    const payload = JSON.parse(
+      JSON.stringify(LINKEDIN_TO_SHEETS_RECORDING_FIXTURE)
+    ) as ProcessPayload;
+    payload.aiSteps = [
+      {
+        kind: "Search",
+        title: "Search inbox",
+        description: 'Search email content for "treehacks".',
+      },
+    ];
+
+    const model = await planGeneratedWorkflow({
+      processId: "gmail-over-tavily",
+      payload,
+      now: new Date("2026-02-15T10:00:00.000Z"),
+    });
+
+    expect(model.nodes[0]?.actionId).toBe("GMAIL_FETCH_THREAD");
   });
 });

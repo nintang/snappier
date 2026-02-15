@@ -261,4 +261,100 @@ describe("planGeneratedWorkflow", () => {
       process.env.AI_GATEWAY_API_KEY = previousGateway;
     }
   });
+
+  it("filters Switch Tab kind in fallback path", async () => {
+    const payload = makePayloadWithAiStep("Placeholder");
+    payload.aiSteps = [
+      {
+        kind: "Switch Tab",
+        title: "Switched to tab 2",
+        description: "Switched to tab with Google results.",
+        startMs: 0,
+      },
+      {
+        kind: "Action",
+        title: "Capture data",
+        description: 'Extract "TreeHacks 2026" details.',
+        startMs: 1200,
+      },
+    ];
+
+    const previousGateway = process.env.AI_GATEWAY_API_KEY;
+    delete process.env.AI_GATEWAY_API_KEY;
+    try {
+      const model = await planGeneratedWorkflow({
+        processId: "process-switch-tab-filter",
+        payload,
+        fetchTools: async () => [],
+      });
+
+      expect(model.nodes).toHaveLength(1);
+      expect(model.nodes[0]?.description.toLowerCase()).toContain("treehacks 2026");
+      expect(model.nodes[0]?.description.toLowerCase()).not.toContain("switched to tab");
+    } finally {
+      process.env.AI_GATEWAY_API_KEY = previousGateway;
+    }
+  });
+
+  it("preserves up to 20 planning signals", async () => {
+    const payload = makePayloadWithAiStep("Placeholder");
+    payload.aiSteps = Array.from({ length: 18 }, (_, index) => ({
+      kind: "Action",
+      title: `Step ${index + 1}`,
+      description: `Perform action number ${index + 1}`,
+      startMs: index * 1500,
+    }));
+
+    const previousGateway = process.env.AI_GATEWAY_API_KEY;
+    delete process.env.AI_GATEWAY_API_KEY;
+    try {
+      const model = await planGeneratedWorkflow({
+        processId: "process-18-signals",
+        payload,
+        fetchTools: async () => [],
+      });
+
+      expect(model.nodes).toHaveLength(18);
+    } finally {
+      process.env.AI_GATEWAY_API_KEY = previousGateway;
+    }
+  });
+
+  it("deduplicates temporally close same-kind actions", async () => {
+    const payload = makePayloadWithAiStep("Placeholder");
+    payload.aiSteps = [
+      {
+        kind: "Click",
+        title: "Open company page",
+        description: "Click company page result",
+        startMs: 1000,
+      },
+      {
+        kind: "Click",
+        title: "Open company page",
+        description: "Click company page result again",
+        startMs: 1180,
+      },
+      {
+        kind: "Click",
+        title: "Open profile",
+        description: "Click profile details",
+        startMs: 1600,
+      },
+    ];
+
+    const previousGateway = process.env.AI_GATEWAY_API_KEY;
+    delete process.env.AI_GATEWAY_API_KEY;
+    try {
+      const model = await planGeneratedWorkflow({
+        processId: "process-dedupe",
+        payload,
+        fetchTools: async () => [],
+      });
+
+      expect(model.nodes).toHaveLength(2);
+    } finally {
+      process.env.AI_GATEWAY_API_KEY = previousGateway;
+    }
+  });
 });

@@ -11,6 +11,7 @@ import type { ProcessPayload, ProcessActivity } from "@/lib/process-store";
 import {
   validateGeneratedWorkflowModel,
   type GeneratedWorkflowModel,
+  type OutputBinding,
 } from "@/lib/workflow-model";
 
 type PlannerTool = {
@@ -46,6 +47,7 @@ type PlannedStep = {
   toolIndex: number;
   inputs: Record<string, unknown>;
   loopGroup?: string | null;
+  outputBindings?: OutputBinding[];
 };
 
 type IntentStep = {
@@ -181,9 +183,67 @@ function inferValueType(
   return "string";
 }
 
-function pickFirstQuotedValue(input: string) {
-  const match = input.match(/"([^"]+)"/);
-  return match?.[1] ? match[1] : null;
+function pickAllQuotedValues(input: string) {
+  const values: string[] = [];
+  for (const match of input.matchAll(/"([^"]+)"|'([^']+)'/g)) {
+    const value = (match[1] ?? match[2] ?? "").trim();
+    if (!value) continue;
+    values.push(value);
+  }
+  return values;
+}
+
+function looksLikeUrlValue(value: string) {
+  return /(https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})/i.test(value);
+}
+
+function pickBestQuotedValueForKey(key: string, values: string[]) {
+  if (values.length === 0) return null;
+  const normalizedKey = key.toLowerCase();
+  const nonUrl = values.filter((value) => !looksLikeUrlValue(value));
+  const urlLike = values.filter((value) => looksLikeUrlValue(value));
+
+  if (
+    normalizedKey.includes("url") ||
+    normalizedKey.includes("uri") ||
+    normalizedKey.includes("link")
+  ) {
+    return urlLike[0] ?? values[0] ?? null;
+  }
+
+  if (
+    normalizedKey.includes("query") ||
+    normalizedKey.includes("search") ||
+    normalizedKey.includes("keyword") ||
+    normalizedKey.includes("term")
+  ) {
+    const queryCandidates = nonUrl.length > 0 ? nonUrl : values;
+    const shortValue = queryCandidates
+      .slice()
+      .sort((a, b) => a.length - b.length)
+      .find((value) => value.length <= 120);
+    return shortValue ?? queryCandidates[0] ?? null;
+  }
+
+  if (
+    normalizedKey.includes("title") ||
+    normalizedKey.includes("subject") ||
+    normalizedKey.includes("name")
+  ) {
+    return (nonUrl.find((value) => value.length <= 160) ?? nonUrl[0] ?? values[0]) ?? null;
+  }
+
+  if (
+    normalizedKey.includes("text") ||
+    normalizedKey.includes("message") ||
+    normalizedKey.includes("description") ||
+    normalizedKey.includes("content")
+  ) {
+    const textCandidates = nonUrl.length > 0 ? nonUrl : values;
+    return textCandidates[0] ?? null;
+  }
+
+  return nonUrl[0] ?? values[0] ?? null;
 }
 
 function inferDefaultValue(args: {
@@ -203,8 +263,16 @@ function inferDefaultValue(args: {
     return { value: property.enum[0], source: "default" };
   }
 
-  if ((key.includes("url") || key.includes("link")) && args.fallbackUrl) {
-    return { value: args.fallbackUrl, source: "recording" };
+  const quotedValues = pickAllQuotedValues(args.stepDescription);
+  const bestQuotedValue = pickBestQuotedValueForKey(key, quotedValues);
+
+  if (key.includes("url") || key.includes("link") || key.includes("uri")) {
+    if (bestQuotedValue && looksLikeUrlValue(bestQuotedValue)) {
+      return { value: bestQuotedValue, source: "recording" };
+    }
+    if (args.fallbackUrl) {
+      return { value: args.fallbackUrl, source: "recording" };
+    }
   }
 
   if (
@@ -216,9 +284,12 @@ function inferDefaultValue(args: {
     key.includes("subject") ||
     key.includes("description")
   ) {
-    const quoted = pickFirstQuotedValue(args.stepDescription);
-    const value = quoted || args.stepDescription.slice(0, 120);
+    const value = bestQuotedValue || args.stepDescription.slice(0, 120);
     if (value) return { value, source: "recording" };
+  }
+
+  if (bestQuotedValue) {
+    return { value: bestQuotedValue, source: "recording" };
   }
 
   const type = asText(property.type, 40);
@@ -312,12 +383,12 @@ function buildCompactRecording(payload: ProcessPayload): string {
   });
 
   if (filtered.length > 0) {
-    return JSON.stringify(filtered.map(compactActivity));
+    return JSON.stringify(filtered.slice(0, 400).map(compactActivity));
   }
 
   const aiSteps = payload.aiSteps ?? [];
   if (aiSteps.length > 0) {
-    return JSON.stringify(aiSteps.map(compactAiStep));
+    return JSON.stringify(aiSteps.slice(0, 400).map(compactAiStep));
   }
 
   return "[]";
@@ -360,12 +431,30 @@ const plannedNodeSchema = z.object({
     .describe(
       "Optional non-empty identifier. Use the same id for steps that should execute inside one for-each loop."
     ),
+  outputBindings: z
+    .array(
+      z.object({
+        sourceField: z
+          .string()
+          .describe("Field produced by this step that should be passed downstream."),
+        targetNodeId: z
+          .string()
+          .describe('Target planned node id (for example: "node-2") that should receive the value.'),
+        targetField: z
+          .string()
+          .describe("Input field on the target node that should receive this value."),
+      })
+    )
+    .optional()
+    .describe(
+      "Optional data-flow bindings from this step's outputs to later step inputs."
+    ),
 });
 
 const workflowPlanSchema = z.object({
   steps: z
     .array(plannedNodeSchema)
-    .describe("Ordered list of 3-10 workflow steps that reproduce the recorded user actions via API tools"),
+    .describe("Ordered list of 3-15 workflow steps that reproduce the recorded user actions via API tools"),
 });
 
 const intentSummarySchema = z.object({
@@ -535,7 +624,7 @@ async function fetchComposioTools(args: {
     }
   }
 
-  return prioritizeToolsForPlanning(results, args.searchQuery);
+  return prioritizeToolsForPlanning(results, args.searchQuery, args.toolkitSlugs);
 }
 
 function extractSearchKeywords(query: string): string[] {
@@ -555,6 +644,7 @@ const PLANNING_NOISE_PATTERNS = [
   /\bnew tab\b/i,
   /\bchrome tab\b/i,
   /\bswitch to .*tab\b/i,
+  /\bswitched to\b/i,
   /\btab bar\b/i,
   /\bautocomplete suggestion\b/i,
   /\bclose button\b/i,
@@ -571,6 +661,8 @@ function normalizeOrdinalText(value: string) {
 }
 
 function isUiNoiseStep(step: WorkflowStep) {
+  if (step.kind.trim().toLowerCase() === "switch tab") return true;
+
   const blob = [
     step.kind,
     step.title ?? "",
@@ -584,6 +676,37 @@ function isUiNoiseStep(step: WorkflowStep) {
   return PLANNING_NOISE_PATTERNS.some((pattern) => pattern.test(blob));
 }
 
+function areSimilarPlanningSteps(a: WorkflowStep, b: WorkflowStep) {
+  const aKey = normalizeOrdinalText(
+    `${a.kind} ${a.title ?? ""} ${a.description} ${a.intent ?? ""}`
+  );
+  const bKey = normalizeOrdinalText(
+    `${b.kind} ${b.title ?? ""} ${b.description} ${b.intent ?? ""}`
+  );
+  if (!aKey || !bKey) return false;
+  if (aKey === bKey) return true;
+  if (aKey.includes(bKey) || bKey.includes(aKey)) return true;
+
+  const aTokens = new Set(aKey.split(/\s+/).filter(Boolean));
+  const bTokens = new Set(bKey.split(/\s+/).filter(Boolean));
+  if (aTokens.size === 0 || bTokens.size === 0) return false;
+  let overlap = 0;
+  for (const token of aTokens) {
+    if (bTokens.has(token)) overlap += 1;
+  }
+  const ratio = overlap / Math.max(aTokens.size, bTokens.size);
+  return ratio >= 0.75;
+}
+
+function isTemporallyCloseDuplicate(previous: WorkflowStep, next: WorkflowStep) {
+  if (previous.kind.trim().toLowerCase() !== next.kind.trim().toLowerCase()) {
+    return false;
+  }
+  const deltaMs = Math.abs(next.startMs - previous.startMs);
+  if (deltaMs > 200) return false;
+  return areSimilarPlanningSteps(previous, next);
+}
+
 function buildPlanningSignals(summarySteps: WorkflowStep[]) {
   const cleaned: WorkflowStep[] = [];
 
@@ -591,20 +714,14 @@ function buildPlanningSignals(summarySteps: WorkflowStep[]) {
     if (isUiNoiseStep(step)) continue;
 
     const previous = cleaned[cleaned.length - 1];
-    if (previous) {
-      const prevKey = normalizeOrdinalText(
-        `${previous.kind} ${previous.title ?? ""} ${previous.description} ${previous.intent ?? ""}`
-      );
-      const nextKey = normalizeOrdinalText(
-        `${step.kind} ${step.title ?? ""} ${step.description} ${step.intent ?? ""}`
-      );
-      if (prevKey && nextKey && prevKey === nextKey) continue;
+    if (previous && isTemporallyCloseDuplicate(previous, step)) {
+      continue;
     }
 
     cleaned.push(step);
   }
 
-  return cleaned.slice(0, 12);
+  return cleaned.slice(0, 20);
 }
 
 function buildRepeatHints(summarySteps: WorkflowStep[]) {
@@ -621,33 +738,71 @@ function buildRepeatHints(summarySteps: WorkflowStep[]) {
     .map(([key, count]) => ({ action: key, occurrences: count }));
 }
 
-function hasNetworkContentIntent(query: string) {
+function hasExplicitWebSearchIntent(query: string) {
   const normalized = query.toLowerCase();
   return [
-    "web",
-    "website",
-    "url",
-    "article",
-    "headline",
-    "content",
-    "search",
+    "web search",
+    "search the web",
+    "google.com",
+    "bing.com",
+    "duckduckgo",
     "crawl",
     "scrape",
-    "extract",
+    "extract from url",
+    "serp",
+  ].some((token) => normalized.includes(token));
+}
+
+function hasGenericContentKeyword(query: string) {
+  const normalized = query.toLowerCase();
+  return [
+    "search",
     "read",
+    "content",
+    "article",
+    "headline",
+    "url",
+    "website",
+    "webpage",
     "news",
   ].some((token) => normalized.includes(token));
 }
 
-function scoreToolForPlanning(tool: PlannerTool, searchQuery: string) {
+function isServiceSpecificToolkitSlug(slug: string | null) {
+  const normalized = (slug || "").toLowerCase();
+  if (!normalized) return false;
+  return ![
+    "tavily",
+    "composio_search",
+    "firecrawl",
+    "exa",
+    "serpapi",
+    "browser",
+    "web",
+  ].includes(normalized);
+}
+
+function scoreToolForPlanning(
+  tool: PlannerTool,
+  searchQuery: string,
+  toolkitSlugSet: Set<string>
+) {
   const toolkit = (tool.toolkitSlug || "").toLowerCase();
   const text = `${tool.slug} ${tool.name} ${tool.description}`.toLowerCase();
+  const hasServiceSpecificContext = Array.from(toolkitSlugSet).some((slug) =>
+    isServiceSpecificToolkitSlug(slug)
+  );
+  const explicitWebSearchIntent = hasExplicitWebSearchIntent(searchQuery);
+  const genericContentIntent = hasGenericContentKeyword(searchQuery);
   let score = 0;
 
-  if (hasNetworkContentIntent(searchQuery)) {
-    if (toolkit === "tavily") score += 120;
+  if (explicitWebSearchIntent) {
+    if (toolkit === "tavily") {
+      score += 120;
+      if (hasServiceSpecificContext) score -= 40;
+    }
     if (toolkit === "composio_search" || toolkit === "firecrawl" || toolkit === "exa") {
-      score += 50;
+      score += 70;
     }
     if (
       text.includes("search") ||
@@ -657,19 +812,54 @@ function scoreToolForPlanning(tool: PlannerTool, searchQuery: string) {
       text.includes("crawl") ||
       text.includes("content")
     ) {
-      score += 30;
+      score += 35;
+    }
+  } else if (genericContentIntent) {
+    if (toolkit === "tavily") {
+      score += hasServiceSpecificContext ? 10 : 30;
+    }
+    if (toolkit === "composio_search" || toolkit === "firecrawl" || toolkit === "exa") {
+      score += 20;
+    }
+    if (
+      text.includes("search") ||
+      text.includes("extract") ||
+      text.includes("fetch") ||
+      text.includes("content")
+    ) {
+      score += 15;
+    }
+  }
+
+  if (hasServiceSpecificContext && isServiceSpecificToolkitSlug(toolkit)) {
+    score += 40;
+  }
+
+  for (const slug of toolkitSlugSet) {
+    if (toolkit === slug.toLowerCase()) {
+      score += 25;
     }
   }
 
   return score;
 }
 
-function prioritizeToolsForPlanning(tools: PlannerTool[], searchQuery: string) {
+function prioritizeToolsForPlanning(
+  tools: PlannerTool[],
+  searchQuery: string,
+  toolkitSlugs: Iterable<string> = []
+) {
+  const toolkitSlugSet = new Set(
+    Array.from(toolkitSlugs)
+      .map((slug) => slug.toLowerCase())
+      .filter(Boolean)
+  );
+
   return tools
     .map((tool, index) => ({
       tool,
       index,
-      score: scoreToolForPlanning(tool, searchQuery),
+      score: scoreToolForPlanning(tool, searchQuery, toolkitSlugSet),
     }))
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
@@ -696,12 +886,14 @@ function normalizeLoopGroup(value: string | null | undefined) {
 }
 
 type LoopRegionCandidate = {
+  loopGroup: string;
   start: number;
   blockSize: number;
   reason: string;
 };
 
-function findLoopRegionFromLlmTags(loopGroups: Array<string | null>): LoopRegionCandidate | null {
+function findAllLoopRegions(loopGroups: Array<string | null>): LoopRegionCandidate[] {
+  const candidates: LoopRegionCandidate[] = [];
   for (let index = 0; index < loopGroups.length; index += 1) {
     const loopGroup = normalizeLoopGroup(loopGroups[index]);
     if (!loopGroup) continue;
@@ -711,13 +903,15 @@ function findLoopRegionFromLlmTags(loopGroups: Array<string | null>): LoopRegion
       end += 1;
     }
 
-    return {
+    candidates.push({
+      loopGroup,
       start: index,
       blockSize: Math.max(1, end - index),
       reason: `LLM marked loop group "${loopGroup}".`,
-    };
+    });
+    index = end - 1;
   }
-  return null;
+  return candidates;
 }
 
 function makeUniqueNodeId(base: string, existingIds: Set<string>) {
@@ -734,9 +928,9 @@ function buildLoopAwareGraph(args: {
   variables: GeneratedWorkflowModel["variables"];
   loopGroups: Array<string | null>;
 }) {
-  const candidate = findLoopRegionFromLlmTags(args.loopGroups);
+  const candidates = findAllLoopRegions(args.loopGroups);
 
-  if (!candidate) {
+  if (candidates.length === 0) {
     return {
       nodes: args.nodes,
       edges: createLinearEdges(args.nodes),
@@ -746,42 +940,78 @@ function buildLoopAwareGraph(args: {
   }
 
   const existingIds = new Set(args.nodes.map((node) => node.id));
-  const loopNodeId = makeUniqueNodeId(`loop-${candidate.start + 1}`, existingIds);
-  existingIds.add(loopNodeId);
+  type GraphSegment =
+    | { type: "linear"; nodes: GeneratedWorkflowModel["nodes"] }
+    | {
+        type: "loop";
+        loopNode: GeneratedWorkflowModel["nodes"][number];
+        blockNodes: GeneratedWorkflowModel["nodes"];
+      };
 
-  const start = candidate.start;
-  const blockStart = start;
-  const blockEndExclusive = start + candidate.blockSize;
-  const repeatedEndExclusive = blockEndExclusive;
+  const segments: GraphSegment[] = [];
+  let cursor = 0;
+  const loopNodes: GeneratedWorkflowModel["nodes"][number][] = [];
 
-  const before = args.nodes.slice(0, blockStart);
-  const block = args.nodes.slice(blockStart, blockEndExclusive);
-  const after = args.nodes.slice(repeatedEndExclusive);
+  for (const candidate of candidates) {
+    const blockStart = candidate.start;
+    const blockEndExclusive = Math.min(
+      args.nodes.length,
+      candidate.start + candidate.blockSize
+    );
+    if (cursor < blockStart) {
+      segments.push({
+        type: "linear",
+        nodes: args.nodes.slice(cursor, blockStart),
+      });
+    }
 
-  const removedNodeIds = new Set<string>();
+    const loopNodeId = makeUniqueNodeId(
+      `loop-${candidate.start + 1}`,
+      existingIds
+    );
+    existingIds.add(loopNodeId);
+    const loopNode: GeneratedWorkflowModel["nodes"][number] = {
+      id: loopNodeId,
+      type: "control",
+      nodeType: "loop_for_each",
+      title: "For each item",
+      description: "Repeat this block for each item in a list.",
+      toolId: null,
+      toolLogo: null,
+      actionId: null,
+      defaults: {},
+      requiredInputs: ["items"],
+      unresolvedInputs: ["items"],
+      control: {
+        sourceExpression: `{{${loopNodeId}.items}}`,
+        itemAlias: "item",
+        maxIterations: 100,
+      },
+    };
 
-  const loopNode: GeneratedWorkflowModel["nodes"][number] = {
-    id: loopNodeId,
-    type: "control",
-    nodeType: "loop_for_each",
-    title: "For each item",
-    description: "Repeat this block for each item in a list.",
-    toolId: null,
-    toolLogo: null,
-    actionId: null,
-    defaults: {},
-    requiredInputs: ["items"],
-    unresolvedInputs: ["items"],
-    control: {
-      sourceExpression: `{{${loopNodeId}.items}}`,
-      itemAlias: "item",
-      maxIterations: 100,
-    },
-  };
+    const blockNodes = args.nodes.slice(blockStart, blockEndExclusive);
+    segments.push({
+      type: "loop",
+      loopNode,
+      blockNodes,
+    });
+    loopNodes.push(loopNode);
+    cursor = blockEndExclusive;
+  }
 
+  if (cursor < args.nodes.length) {
+    segments.push({
+      type: "linear",
+      nodes: args.nodes.slice(cursor),
+    });
+  }
+
+  const needsTerminalEndNode =
+    segments.length > 0 && segments[segments.length - 1]?.type === "loop";
   let endNode: GeneratedWorkflowModel["nodes"][number] | null = null;
-  if (after.length === 0) {
+  if (needsTerminalEndNode) {
     const endNodeId = makeUniqueNodeId("end-1", existingIds);
+    existingIds.add(endNodeId);
     endNode = {
       id: endNodeId,
       type: "control",
@@ -795,15 +1025,17 @@ function buildLoopAwareGraph(args: {
       requiredInputs: [],
       unresolvedInputs: [],
     };
+    segments.push({ type: "linear", nodes: [endNode] });
   }
 
-  const nodes: GeneratedWorkflowModel["nodes"] = [
-    ...before,
-    loopNode,
-    ...block,
-    ...after,
-    ...(endNode ? [endNode] : []),
-  ];
+  const nodes: GeneratedWorkflowModel["nodes"] = [];
+  for (const segment of segments) {
+    if (segment.type === "linear") {
+      nodes.push(...segment.nodes);
+    } else {
+      nodes.push(segment.loopNode, ...segment.blockNodes);
+    }
+  }
 
   const edges: GeneratedWorkflowModel["edges"] = [];
   const pushEdge = (
@@ -821,61 +1053,122 @@ function buildLoopAwareGraph(args: {
     });
   };
 
-  for (let i = 1; i < before.length; i += 1) {
-    pushEdge(before[i - 1].id, before[i].id, "sequence");
-  }
+  const getSegmentEntryId = (segment: GraphSegment) => {
+    if (segment.type === "linear") return segment.nodes[0]?.id ?? null;
+    return segment.loopNode.id;
+  };
+  const getSegmentExitId = (segment: GraphSegment) => {
+    if (segment.type === "linear") {
+      return segment.nodes[segment.nodes.length - 1]?.id ?? null;
+    }
+    return segment.loopNode.id;
+  };
+  const findNextEntryId = (startIndex: number) => {
+    for (let index = startIndex; index < segments.length; index += 1) {
+      const entry = getSegmentEntryId(segments[index]);
+      if (entry) return entry;
+    }
+    return null;
+  };
 
-  const firstBlockNode = block[0];
-  const lastBlockNode = block[block.length - 1];
-  if (before.length > 0) {
-    pushEdge(before[before.length - 1].id, loopNode.id, "sequence");
-  }
-  if (firstBlockNode) {
-    pushEdge(loopNode.id, firstBlockNode.id, "loop_body", "for each");
-  }
-  for (let i = 1; i < block.length; i += 1) {
-    pushEdge(block[i - 1].id, block[i].id, "sequence");
-  }
-  if (lastBlockNode) {
-    pushEdge(lastBlockNode.id, loopNode.id, "loop_next", "next");
-  }
-
-  const afterEntry = after[0] ?? endNode;
-  if (afterEntry) {
-    pushEdge(loopNode.id, afterEntry.id, "loop_done", "done");
-  }
-
-  for (let i = 1; i < after.length; i += 1) {
-    pushEdge(after[i - 1].id, after[i].id, "sequence");
-  }
-
-  const variables = args.variables
-    .filter((variable) => {
-      if (removedNodeIds.size === 0) return true;
-      for (const nodeId of removedNodeIds) {
-        if (variable.key.startsWith(`${nodeId}.`)) return false;
-        if (variable.scope === `node:${nodeId}`) return false;
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index];
+    const nextEntryId = findNextEntryId(index + 1);
+    if (segment.type === "linear") {
+      for (let i = 1; i < segment.nodes.length; i += 1) {
+        pushEdge(segment.nodes[i - 1].id, segment.nodes[i].id, "sequence");
       }
-      return true;
-    })
-    .concat([
-      {
-        key: `${loopNode.id}.items`,
-        valueType: "array",
-        required: true,
-        source: "expression",
-        scope: `loop:${loopNode.id}`,
-        defaultValue: null,
-        expression: "{{workflow.items}}",
-      },
-    ]);
+      const exitId = getSegmentExitId(segment);
+      if (exitId && nextEntryId) {
+        pushEdge(exitId, nextEntryId, "sequence");
+      }
+      continue;
+    }
+
+    const firstBlockNode = segment.blockNodes[0];
+    const lastBlockNode = segment.blockNodes[segment.blockNodes.length - 1];
+    if (firstBlockNode) {
+      pushEdge(segment.loopNode.id, firstBlockNode.id, "loop_body", "for each");
+    }
+    for (let i = 1; i < segment.blockNodes.length; i += 1) {
+      pushEdge(segment.blockNodes[i - 1].id, segment.blockNodes[i].id, "sequence");
+    }
+    if (lastBlockNode) {
+      pushEdge(lastBlockNode.id, segment.loopNode.id, "loop_next", "next");
+    }
+    if (nextEntryId) {
+      pushEdge(segment.loopNode.id, nextEntryId, "loop_done", "done");
+    }
+  }
+
+  const variables = args.variables.concat(
+    loopNodes.map((loopNode) => ({
+      key: `${loopNode.id}.items`,
+      valueType: "array",
+      required: true,
+      source: "expression" as const,
+      scope: `loop:${loopNode.id}` as const,
+      defaultValue: null,
+      expression: "{{workflow.items}}",
+    }))
+  );
 
   return {
     nodes,
     edges,
     variables,
-    reason: candidate.reason,
+    reason: candidates.map((candidate) => candidate.reason).join(" "),
   };
+}
+
+function upsertVariable(
+  variables: GeneratedWorkflowModel["variables"],
+  next: GeneratedWorkflowModel["variables"][number]
+) {
+  const existingIndex = variables.findIndex((variable) => variable.key === next.key);
+  if (existingIndex >= 0) {
+    variables[existingIndex] = next;
+    return;
+  }
+  variables.push(next);
+}
+
+function resolveTargetNodeId(
+  targetNodeId: string,
+  nodeIdSet: Set<string>,
+  totalNodeCount: number
+) {
+  const trimmed = targetNodeId.trim();
+  if (!trimmed) return null;
+  if (nodeIdSet.has(trimmed)) return trimmed;
+
+  const nodeMatch = trimmed.match(/node-(\d+)/i);
+  if (nodeMatch) {
+    const nodeId = `node-${nodeMatch[1]}`;
+    if (nodeIdSet.has(nodeId)) return nodeId;
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    const numeric = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(numeric)) {
+      const oneBased = `node-${numeric}`;
+      if (numeric >= 1 && numeric <= totalNodeCount && nodeIdSet.has(oneBased)) {
+        return oneBased;
+      }
+      const zeroBased = `node-${numeric + 1}`;
+      if (numeric >= 0 && numeric < totalNodeCount && nodeIdSet.has(zeroBased)) {
+        return zeroBased;
+      }
+    }
+  }
+
+  const fallbackDigits = trimmed.match(/(\d+)/);
+  if (fallbackDigits) {
+    const nodeId = `node-${fallbackDigits[1]}`;
+    if (nodeIdSet.has(nodeId)) return nodeId;
+  }
+
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -889,7 +1182,7 @@ export async function planGeneratedWorkflow({
   fetchTools = fetchComposioTools,
   now = new Date(),
 }: PlanGeneratedWorkflowOptions): Promise<GeneratedWorkflowModel> {
-  const summarySteps = buildWorkflowSteps(payload, 10);
+  const summarySteps = buildWorkflowSteps(payload, 20);
   const heuristicPlanningSignals = buildPlanningSignals(summarySteps);
   const apiKey = process.env.AI_GATEWAY_API_KEY;
   const compactRecording = buildCompactRecording(payload);
@@ -907,25 +1200,33 @@ export async function planGeneratedWorkflow({
         schema: intentSummarySchema,
         system: `You are an intent summarizer for browser recordings.
 
-Your job:
-1) Read the entire event stream.
-2) Remove low-level browser mechanics noise.
-3) Produce an intent-first outline that preserves user goals and repeatable operations.
+Goal:
+- Identify the user's real business objective from the full recording.
+- Return ONLY essential business actions needed to achieve that objective.
 
-Do:
-- Keep meaningful business actions (search query, open source page, extract data, write to sheet/doc).
-- Merge micro-actions into single intent steps.
-- Add repeatGroup when a repeated pattern should likely run in a loop.
+Always drop these as noise unless they directly carry data needed by another step:
+- Tab switches and tab activations.
+- Browser back/forward actions.
+- Popup/modal dismissals.
+- Stop recording actions.
+- Autocomplete suggestion dismissals/selection mechanics.
+- Address bar interactions and raw URL typing mechanics.
+- Highlight/select text actions, unless the selected content is clearly copied/pasted into a later step.
+- Navigations that only "get to a page" without doing the business action there.
 
-Do not:
-- Keep tab switching, raw "new tab", back button, popup dismissal, stop recording, or address-bar keystroke mechanics as standalone workflow steps unless they are core to the task goal.`,
+Intent extraction rules:
+- Merge navigation + action sequences into one intent step when they are part of one task.
+  Example: open google.com + type query + click search => one step "Search Google for X".
+- Preserve business actions like search, extract, summarize, write row, send message, create task, update CRM record.
+- When the same action pattern repeats for different items, assign the SAME repeatGroup for ALL occurrences, even if the occurrences are separated by other steps.
+- Include a confidence score (0-1) for each cleaned step reflecting certainty that the step is real business intent and not UI noise.`,
         prompt: `## Full Recording Events
 ${fullRecording}
 
 ## Existing Step Summary
 ${JSON.stringify(summarySteps, null, 2)}`,
         temperature: 0,
-        maxOutputTokens: 2048,
+        maxOutputTokens: 3072,
       });
       intentSummary = {
         goal: object.goal,
@@ -1059,7 +1360,7 @@ ${JSON.stringify(summarySteps, null, 2)}`,
         system: `You are a workflow planner. Given a full browser recording (sequence of user actions) and a catalog of API tools, produce a workflow that reproduces what the user did via API calls.
 
 Rules:
-- Output 3-10 steps that map the user's actions to API tool calls.
+- Output 3-15 steps that map the user's actions to API tool calls.
 - Each step should pick the BEST matching tool from the catalog (by index). Use -1 only if no tool fits.
 - For each step, infer as many input parameter values as possible from the recording data (URLs visited, text typed, buttons clicked, page titles, etc.).
 - Collapse rapid sequences (e.g. multiple keystrokes) into a single step.
@@ -1067,20 +1368,23 @@ Rules:
 - Use page titles and domains for context, not raw selectors.
 - For the "inputs" field, use the tool's input parameter names as keys and fill in values from the recording.
 - Only include input values you can confidently infer from the recording. Do not guess.
+- When this step's output is needed by a later step's input, emit outputBindings.
+  Each outputBinding must include: sourceField, targetNodeId, targetField.
+  Example: a search step emits URLs, and an extraction step needs a URL input.
+  In that case, bind search result URL output to the extractor URL input.
 
 Common action-to-tool mapping hints (do not hardcode specific actions):
-- Treat browser mechanics like "new tab", "address bar typing", "back", "highlight/select", and raw click navigation as intent context, not standalone API steps, unless a real API action exists.
-- For ANY search intent (Google, Bing, or any web search), ALWAYS use Tavily toolkit actions (e.g. TAVILY_TAVILY_SEARCH) when available in the catalog. Tavily is the preferred tool for all web search.
-- For ANY web content retrieval or page reading intent, ALWAYS use Tavily toolkit actions (e.g. TAVILY_TAVILY_EXTRACT) when available in the catalog. Tavily is the preferred tool for extracting content from URLs.
-- Only fall back to other search/scrape tools (firecrawl, exa, serpapi) if Tavily is NOT in the catalog.
+- Pick the most appropriate tool for each action.
+- For web search, prefer dedicated search tools.
+- For app-specific actions (Gmail, Notion, Slack, Sheets, LinkedIn, etc.), prefer native app/toolkit actions over generic web scraping/search tools.
 - For document writing intent, prioritize tools whose names/descriptions indicate create/update/insert text in documents.
 - For spreadsheet writing intent, prioritize tools whose names/descriptions indicate add row/update cell/create sheet/table behavior.
 - Only choose tools that actually exist in the provided catalog. If no suitable tool exists, return toolIndex -1.
-- Never emit standalone steps for tab switching, tab focus changes, browser back/forward, popup close buttons, or stop-recording actions.
 
 Output quality:
 - Prefer intent-level steps over low-level UI replay.
-- Minimize unresolved required inputs by selecting tools whose required parameters can be inferred from the recording.`,
+- Minimize unresolved required inputs by selecting tools whose required parameters can be inferred from the recording.
+- Wire step outputs to downstream inputs using outputBindings whenever data flow is required.`,
         prompt: `## Browser Recording Events
 ${compactRecording}
 
@@ -1115,6 +1419,7 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
         toolIndex: step.toolIndex,
         inputs: step.inputs,
         loopGroup: normalizeLoopGroup(step.loopGroup),
+        outputBindings: step.outputBindings,
       }));
     } catch (error) {
       llmError = error instanceof Error ? error.message : "LLM planning call failed.";
@@ -1132,23 +1437,40 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       toolIndex: -1,
       inputs: {},
       loopGroup: null,
+      outputBindings: undefined,
     }));
   }
 
   const nodes: GeneratedWorkflowModel["nodes"] = [];
   const variables: GeneratedWorkflowModel["variables"] = [];
   const loopGroups: Array<string | null> = [];
+  const nodeInputSchemaById = new Map<
+    string,
+    { required: string[]; properties: Record<string, unknown> }
+  >();
+  const outputBindingsToApply: Array<{
+    sourceNodeId: string;
+    outputBindings: OutputBinding[];
+  }> = [];
 
   for (let index = 0; index < plannedSteps.length; index += 1) {
     const planned = plannedSteps[index];
+    const nodeId = `node-${index + 1}`;
     const selectedTool =
       planned.toolIndex >= 0 && planned.toolIndex < allTools.length
         ? allTools[planned.toolIndex]
         : null;
 
+    if (planned.outputBindings && planned.outputBindings.length > 0) {
+      outputBindingsToApply.push({
+        sourceNodeId: nodeId,
+        outputBindings: planned.outputBindings,
+      });
+    }
+
     if (!selectedTool) {
       nodes.push({
-        id: `node-${index + 1}`,
+        id: nodeId,
         type: "tool",
         nodeType: "action",
         title: planned.title,
@@ -1159,15 +1481,20 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
         defaults: planned.inputs,
         requiredInputs: ["tool_selection"],
         unresolvedInputs: ["tool_selection"],
+        outputBindings:
+          planned.outputBindings && planned.outputBindings.length > 0
+            ? planned.outputBindings
+            : undefined,
       });
-      variables.push({
-        key: `node-${index + 1}.tool_selection`,
+      upsertVariable(variables, {
+        key: `${nodeId}.tool_selection`,
         valueType: "string",
         required: true,
         source: "tool_schema",
-        scope: `node:node-${index + 1}`,
+        scope: `node:${nodeId}`,
         defaultValue: null,
       });
+      nodeInputSchemaById.set(nodeId, { required: ["tool_selection"], properties: {} });
       loopGroups.push(planned.loopGroup ?? null);
       continue;
     }
@@ -1182,37 +1509,60 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
     for (const [key, value] of Object.entries(planned.inputs)) {
       if (value !== null && value !== undefined && value !== "") {
         defaults[key] = value;
-        variables.push({
-          key: `node-${index + 1}.${key}`,
+        upsertVariable(variables, {
+          key: `${nodeId}.${key}`,
           valueType: inferValueType(
             isRecord(properties[key]) ? properties[key] : {}
           ),
           required: required.includes(key),
           source: "recording",
-          scope: `node:node-${index + 1}`,
+          scope: `node:${nodeId}`,
           defaultValue: value,
         });
       }
     }
 
-    // Check for remaining required inputs the LLM didn't fill
+    const signalSource = planningSignals[index] ?? summarySteps[index];
+
+    // Check for remaining required inputs the LLM didn't fill.
     for (const key of required) {
       if (key in defaults) continue;
+      const inferred = inferDefaultValue({
+        key,
+        property: properties[key],
+        stepDescription: planned.description,
+        fallbackUrl: signalSource?.pageUrl ?? null,
+      });
+      if (inferred) {
+        defaults[key] = inferred.value;
+        upsertVariable(variables, {
+          key: `${nodeId}.${key}`,
+          valueType: inferValueType(
+            isRecord(properties[key]) ? properties[key] : {}
+          ),
+          required: true,
+          source: inferred.source,
+          scope: `node:${nodeId}`,
+          defaultValue: inferred.value,
+        });
+        continue;
+      }
+
       unresolvedInputs.push(key);
-      variables.push({
-        key: `node-${index + 1}.${key}`,
+      upsertVariable(variables, {
+        key: `${nodeId}.${key}`,
         valueType: inferValueType(
           isRecord(properties[key]) ? properties[key] : {}
         ),
         required: true,
         source: "tool_schema",
-        scope: `node:node-${index + 1}`,
+        scope: `node:${nodeId}`,
         defaultValue: null,
       });
     }
 
     nodes.push({
-      id: `node-${index + 1}`,
+      id: nodeId,
       type: "tool",
       nodeType: "action",
       title: planned.title,
@@ -1223,8 +1573,52 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       defaults,
       requiredInputs: required,
       unresolvedInputs,
+      outputBindings:
+        planned.outputBindings && planned.outputBindings.length > 0
+          ? planned.outputBindings
+          : undefined,
     });
+    nodeInputSchemaById.set(nodeId, { required, properties });
     loopGroups.push(planned.loopGroup ?? null);
+  }
+
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const nodeIdSet = new Set(nodeById.keys());
+  for (const bindingGroup of outputBindingsToApply) {
+    for (const binding of bindingGroup.outputBindings) {
+      const sourceField = binding.sourceField.trim();
+      const targetField = binding.targetField.trim();
+      if (!sourceField || !targetField) continue;
+      const targetNodeId = resolveTargetNodeId(
+        binding.targetNodeId,
+        nodeIdSet,
+        nodes.length
+      );
+      if (!targetNodeId) continue;
+      const targetNode = nodeById.get(targetNodeId);
+      if (!targetNode) continue;
+      const expression = `{{${bindingGroup.sourceNodeId}.result.${sourceField}}}`;
+      targetNode.defaults[targetField] = expression;
+      targetNode.unresolvedInputs = targetNode.unresolvedInputs.filter(
+        (input) => input !== targetField
+      );
+
+      const schema = nodeInputSchemaById.get(targetNodeId) ?? {
+        required: [],
+        properties: {},
+      };
+      upsertVariable(variables, {
+        key: `${targetNodeId}.${targetField}`,
+        valueType: inferValueType(
+          isRecord(schema.properties[targetField]) ? schema.properties[targetField] : {}
+        ),
+        required: schema.required.includes(targetField),
+        source: "expression",
+        scope: `node:${targetNodeId}`,
+        defaultValue: expression,
+        expression,
+      });
+    }
   }
 
   // Populate toolLogo from cached Composio toolkit metadata

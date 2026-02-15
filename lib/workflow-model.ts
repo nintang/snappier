@@ -35,6 +35,12 @@ export type GeneratedWorkflowEdgeKind =
 
 export type GeneratedWorkflowVariableScope = "workflow" | `node:${string}` | `loop:${string}`;
 
+export type OutputBinding = {
+  sourceField: string;
+  targetNodeId: string;
+  targetField: string;
+};
+
 export type GeneratedWorkflowNode = {
   id: string;
   type: "tool" | "control";
@@ -47,6 +53,7 @@ export type GeneratedWorkflowNode = {
   defaults: Record<string, unknown>;
   requiredInputs: string[];
   unresolvedInputs: string[];
+  outputBindings?: OutputBinding[];
   control?: {
     sourceExpression?: string | null;
     itemAlias?: string | null;
