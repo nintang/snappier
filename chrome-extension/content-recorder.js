@@ -1,5 +1,6 @@
 const EVENT_RECORDER_START = "TREEHACKS_EVENT_RECORDER_START";
 const EVENT_RECORDER_STOP = "TREEHACKS_EVENT_RECORDER_STOP";
+const EVENT_RECORDER_FLUSH = "TREEHACKS_EVENT_RECORDER_FLUSH";
 const MAX_EVENTS = 5000;
 const DOM_SUMMARY_INTERVAL_MS = 5000;
 const DOM_INTERACTIVE_DELTA_THRESHOLD = 10;
@@ -35,7 +36,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
   }
 
   function toPrimitive(value) {
-    if (typeof value === "string") return value.slice(0, 240);
+    if (typeof value === "string") return value.slice(0, 4000);
     if (typeof value === "number" && Number.isFinite(value)) return value;
     if (typeof value === "boolean" || value === null) return value;
     return null;
@@ -182,6 +183,35 @@ if (!window.__treeHacksEventRecorderInstalled) {
     return segments.join(" > ");
   }
 
+  function escapeSelectorValue(value) {
+    if (typeof value !== "string") return "";
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(value);
+    }
+    return value.replace(/["\\]/g, "\\$&");
+  }
+
+  function getSelectorHint(element) {
+    if (!(element instanceof Element)) return null;
+
+    const testId = element.getAttribute("data-testid") || element.getAttribute("data-test");
+    if (typeof testId === "string" && testId.trim()) {
+      return `[data-testid="${escapeSelectorValue(testId.trim())}"]`;
+    }
+
+    const name = element.getAttribute("name");
+    if (typeof name === "string" && name.trim()) {
+      const tag = element.tagName.toLowerCase();
+      return `${tag}[name="${escapeSelectorValue(name.trim())}"]`;
+    }
+
+    if (typeof element.id === "string" && element.id.trim()) {
+      return `#${escapeSelectorValue(element.id.trim())}`;
+    }
+
+    return getSelector(element);
+  }
+
   function toPathname(urlValue) {
     if (typeof urlValue !== "string" || !urlValue.trim()) return null;
     try {
@@ -199,6 +229,21 @@ if (!window.__treeHacksEventRecorderInstalled) {
   function resolveEventUrl() {
     const current = typeof window.location.href === "string" ? window.location.href : "";
     if (current && current !== "about:blank") return current;
+
+    // about:blank iframes inherit parent origin — try to read the parent URL
+    try {
+      if (window.parent && window.parent !== window) {
+        const parentHref = window.parent.location.href;
+        if (isUsableUrl(parentHref)) return parentHref;
+      }
+    } catch { /* cross-origin — fall through */ }
+
+    try {
+      if (window.top && window.top !== window) {
+        const topHref = window.top.location.href;
+        if (isUsableUrl(topHref)) return topHref;
+      }
+    } catch { /* cross-origin — fall through */ }
 
     if (isUsableUrl(state.captureUrl)) return state.captureUrl;
     if (isUsableUrl(document.referrer)) return document.referrer;
@@ -256,6 +301,39 @@ if (!window.__treeHacksEventRecorderInstalled) {
     }
 
     return element instanceof HTMLTextAreaElement;
+  }
+
+  function getInputState(element) {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      return {
+        value: toShortText(element.value || "", 4000),
+        valueLength: element.value.length,
+        selectionStart:
+          typeof element.selectionStart === "number" && Number.isFinite(element.selectionStart)
+            ? element.selectionStart
+            : null,
+        selectionEnd:
+          typeof element.selectionEnd === "number" && Number.isFinite(element.selectionEnd)
+            ? element.selectionEnd
+            : null,
+      };
+    }
+
+    if (element instanceof HTMLSelectElement) {
+      return {
+        value: toShortText(element.value || "", 4000),
+        valueLength: element.value.length,
+        selectionStart: null,
+        selectionEnd: null,
+      };
+    }
+
+    return {
+      value: null,
+      valueLength: null,
+      selectionStart: null,
+      selectionEnd: null,
+    };
   }
 
   function classifyKey(event) {
@@ -380,6 +458,24 @@ if (!window.__treeHacksEventRecorderInstalled) {
     }
   }
 
+  function flushEventsToBackground(reason = "manual") {
+    if (!state.active || !state.sessionId || state.events.length === 0) return;
+
+    const payload = {
+      type: EVENT_RECORDER_FLUSH,
+      sessionId: state.sessionId,
+      tabId: state.tabId,
+      reason,
+      events: state.events,
+    };
+
+    try {
+      chrome.runtime.sendMessage(payload);
+    } catch {
+      // Ignore bridge failures; stopCapture still returns in-memory events.
+    }
+  }
+
   function emitNavigation(trigger, fromUrl, toUrl) {
     if (!state.active) return;
     pushEvent("page.navigation", null, {
@@ -460,6 +556,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
     const isContentEditable =
       element instanceof Element ? element.isContentEditable : false;
     const targetFingerprint = getTargetFingerprint(element);
+    const selectorHint = getSelectorHint(element);
 
     pushEvent("ui.click", element, {
       button: typeof event.button === "number" ? event.button : null,
@@ -477,6 +574,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       textSnippet,
       isContentEditable,
       targetFingerprint,
+      selectorHint,
     });
 
     maybeEmitDomSummary("post_interaction");
@@ -493,17 +591,16 @@ if (!window.__treeHacksEventRecorderInstalled) {
   function onChange(event) {
     const element = getTargetElement(event.target);
     const sensitive = isSensitiveField(element);
-    let valueLength = null;
-
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-      valueLength = element.value.length;
-    } else if (element instanceof HTMLSelectElement) {
-      valueLength = element.value.length;
-    }
+    const inputState = getInputState(element);
+    const selectorHint = getSelectorHint(element);
 
     pushEvent("ui.change", element, {
       sensitive,
-      valueLength,
+      valueLength: inputState.valueLength,
+      value: inputState.value,
+      selectionStart: inputState.selectionStart,
+      selectionEnd: inputState.selectionEnd,
+      selectorHint,
     });
     maybeEmitDomSummary("post_interaction");
   }
@@ -511,18 +608,17 @@ if (!window.__treeHacksEventRecorderInstalled) {
   function onInput(event) {
     const element = getTargetElement(event.target);
     const sensitive = isSensitiveField(element);
-    let valueLength = null;
-
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-      valueLength = element.value.length;
-    } else if (element instanceof HTMLSelectElement) {
-      valueLength = element.value.length;
-    }
+    const inputState = getInputState(element);
+    const selectorHint = getSelectorHint(element);
 
     pushEvent("ui.input", element, {
       sensitive,
-      valueLength,
+      valueLength: inputState.valueLength,
+      value: inputState.value,
+      selectionStart: inputState.selectionStart,
+      selectionEnd: inputState.selectionEnd,
       inputType: toShortText(event.inputType || "", 80),
+      selectorHint,
     });
     maybeEmitDomSummary("post_interaction");
   }
@@ -533,12 +629,14 @@ if (!window.__treeHacksEventRecorderInstalled) {
 
     pushEvent("ui.keydown", element, {
       code: toShortText(event.code || "", 40),
+      key: toShortText(event.key || "", 80),
       keyClass: classifyKey(event),
       ctrlKey: Boolean(event.ctrlKey),
       shiftKey: Boolean(event.shiftKey),
       altKey: Boolean(event.altKey),
       metaKey: Boolean(event.metaKey),
       sensitive,
+      selectorHint: getSelectorHint(element),
     });
   }
 
@@ -611,6 +709,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
     if (isTopFrame) {
       window.addEventListener("popstate", onHistoryNavigation, true);
       window.addEventListener("hashchange", onHashChange, true);
+      window.addEventListener("pagehide", onPageHide, true);
       document.addEventListener("visibilitychange", emitVisibility, true);
     }
   }
@@ -625,8 +724,13 @@ if (!window.__treeHacksEventRecorderInstalled) {
     if (isTopFrame) {
       window.removeEventListener("popstate", onHistoryNavigation, true);
       window.removeEventListener("hashchange", onHashChange, true);
+      window.removeEventListener("pagehide", onPageHide, true);
       document.removeEventListener("visibilitychange", emitVisibility, true);
     }
+  }
+
+  function onPageHide() {
+    flushEventsToBackground("pagehide");
   }
 
   function setActive(active, startedAt, sessionId, tabId, captureUrl) {
@@ -659,7 +763,7 @@ if (!window.__treeHacksEventRecorderInstalled) {
       if (isTopFrame) {
         patchHistory();
         startDomSummaryTimer();
-        emitNavigation("load", null, state.lastKnownUrl);
+        emitNavigation("initial_snapshot", null, state.lastKnownUrl);
         maybeEmitDomSummary("heartbeat");
       }
       return;
@@ -692,6 +796,10 @@ if (!window.__treeHacksEventRecorderInstalled) {
     }
 
     const events = Array.isArray(state.events) ? state.events.slice() : [];
+    // Don't flush to background on stop — events are returned directly to the
+    // caller (stopCaptureInAllFrames). Flushing here creates a race condition
+    // where the background may read the buffer before the flush arrives.
+    // Flushing is still done on pagehide for tabs that close before stop.
     setActive(false);
     return { ok: true, events };
   }

@@ -5,6 +5,9 @@
   "description": "Opens a record page, runs a process, then opens Next.js result page",
   "permissions": ["tabs", "activeTab", "scripting"],
   "host_permissions": ["http://localhost:3000/*", "http://*/*", "https://*/*"],
+  "externally_connectable": {
+    "matches": ["http://localhost:3000/*"]
+  },
   "background": {
     "service_worker": "background.js"
   },

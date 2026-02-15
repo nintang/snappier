@@ -13,6 +13,7 @@ let activeStream = null;
 let mediaRecorder = null;
 let recordedChunks = [];
 let startedAt = null;
+let videoOffsetMs = 0;
 let isEventCaptureRunning = false;
 let currentCaptureSessionId = null;
 let trackedTabIds = new Set();
@@ -206,7 +207,7 @@ async function startWindowEventCapture(sessionStartedAt) {
     ? Date.parse(sessionStartedAt)
     : Date.now();
 
-  const tabs = await chrome.tabs.query({ currentWindow: true });
+  const tabs = await chrome.tabs.query({});
   const capturableTabs = tabs.filter(isCapturableTab);
 
   const startTasks = capturableTabs.map((tab) =>
@@ -226,7 +227,7 @@ async function startWindowEventCapture(sessionStartedAt) {
         previousTabId: activeInfo.previousTabId,
       });
 
-      if (isEventCaptureRunning) {
+      if (currentCaptureSessionId) {
         void ensureTabCaptureStarted(activeInfo.tabId, sessionStartedAt, currentCaptureSessionId);
       }
     } catch {
@@ -244,7 +245,7 @@ async function startWindowEventCapture(sessionStartedAt) {
       changedUrl: typeof changeInfo.url === "string" ? changeInfo.url : null,
     });
 
-    if (isEventCaptureRunning) {
+    if (currentCaptureSessionId) {
       void ensureTabCaptureStarted(tabId, sessionStartedAt, currentCaptureSessionId);
     }
   };
@@ -252,19 +253,15 @@ async function startWindowEventCapture(sessionStartedAt) {
   chrome.tabs.onActivated.addListener(activeTabListener);
   chrome.tabs.onUpdated.addListener(updatedTabListener);
 
-  isEventCaptureRunning = startedCount > 0;
-  if (!isEventCaptureRunning) {
-    return {
-      ok: false,
-      warning: "No capturable browser tabs were available for activity tracking.",
-      tabsTracked: 0,
-      sessionId: currentCaptureSessionId,
-    };
-  }
+  isEventCaptureRunning = true;
+  const warning =
+    startedCount > 0
+      ? null
+      : "No capturable browser tabs were available yet. Switch to an http(s) tab to begin activity tracking.";
 
   return {
     ok: true,
-    warning: null,
+    warning,
     tabsTracked: startedCount,
     sessionId: currentCaptureSessionId,
   };
@@ -370,7 +367,7 @@ function toLegacyActivities(rawEvents) {
   }));
 }
 
-function buildTrace(rawEvents, sessionId, traceStartedAt, traceCompletedAt) {
+function buildTrace(rawEvents, sessionId, traceStartedAt, traceCompletedAt, videoOffsetMs) {
   return {
     version: "2.0",
     sessionId,
@@ -379,6 +376,7 @@ function buildTrace(rawEvents, sessionId, traceStartedAt, traceCompletedAt) {
     rawEvents,
     semanticActions: [],
     stats: buildTraceStats(rawEvents),
+    videoOffsetMs: typeof videoOffsetMs === "number" && Number.isFinite(videoOffsetMs) ? videoOffsetMs : 0,
   };
 }
 
@@ -434,6 +432,7 @@ async function startRecording() {
     };
   }
 
+  videoOffsetMs = Date.now() - Date.parse(startedAt);
   mediaRecorder.start(1000);
   setRecordingUI(true);
   const captureStatus = eventCaptureState.ok
@@ -499,7 +498,7 @@ async function stopRecording() {
   const sessionId = captureResult.sessionId || createSessionId();
   const rawEvents = Array.isArray(captureResult.rawEvents) ? captureResult.rawEvents : [];
 
-  const trace = buildTrace(rawEvents, sessionId, startedAt || completedAt, completedAt);
+  const trace = buildTrace(rawEvents, sessionId, startedAt || completedAt, completedAt, videoOffsetMs);
   const legacyActivities = toLegacyActivities(rawEvents);
 
   const formData = new FormData();
@@ -544,6 +543,7 @@ async function stopRecording() {
   mediaRecorder = null;
   recordedChunks = [];
   startedAt = null;
+  videoOffsetMs = 0;
   detachActivityListeners();
   isEventCaptureRunning = false;
   setRecordingUI(false);
