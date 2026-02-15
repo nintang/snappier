@@ -32,6 +32,17 @@
   background: var(--color-stone-100);
 }
 
+.titleGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.titlePencil {
+  color: var(--color-stone-400);
+  flex-shrink: 0;
+}
+
 .titleInput {
   font-family: var(--font-heading);
   font-size: 18px;

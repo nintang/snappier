@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, Play, Plug, RotateCcw, Check } from "lucide-react";
+import { ArrowLeft, Download, Play, Pencil, RotateCcw, Check } from "lucide-react";
 import styles from "./StudioHeader.module.css";
 
 type StudioHeaderProps = {
@@ -49,12 +49,15 @@ export function StudioHeader({
         >
           <ArrowLeft size={18} />
         </button>
-        <input
-          className={styles.titleInput}
-          value={title}
-          onChange={(e) => onTitleChange?.(e.target.value)}
-          readOnly={!onTitleChange}
-        />
+        <div className={styles.titleGroup}>
+          <input
+            className={styles.titleInput}
+            value={title}
+            onChange={(e) => onTitleChange?.(e.target.value)}
+            readOnly={!onTitleChange}
+          />
+          {onTitleChange && <Pencil size={14} className={styles.titlePencil} />}
+        </div>
       </div>
       <div className={styles.right}>
         <button className={styles.secondaryBtn} onClick={onExport} type="button">
