@@ -67,6 +67,10 @@ function buildStepPrompt(
   return parts.join("\n");
 }
 
+function isActionNode(node: GeneratedWorkflowNode) {
+  return (node.nodeType === "action" || !node.nodeType) && Boolean(node.actionId);
+}
+
 async function executeStep(
   node: GeneratedWorkflowNode,
   tools: Record<string, unknown>,
@@ -115,7 +119,7 @@ export async function executeWorkflow({
   try {
     const runSteps: RunStep[] = workflow.nodes.map((node) => ({
       stepId: node.id,
-      type: node.actionId ? "composio-tool" : "manual",
+      type: isActionNode(node) ? "composio-tool" : "control",
       label: `${node.title}: ${node.description}`.slice(0, 260),
       status: "pending" as const,
       startedAt: null,
@@ -132,6 +136,7 @@ export async function executeWorkflow({
     const toolkitSlugs = Array.from(
       new Set(
         workflow.nodes
+          .filter((node) => isActionNode(node))
           .map((node) => node.toolId)
           .filter((id): id is string => Boolean(id))
       )
@@ -169,13 +174,16 @@ export async function executeWorkflow({
       await markRunStepStatus(runId, node.id, "running");
       await appendRunLog(runId, `Starting step: ${node.title} — ${node.description}`);
 
-      if (!node.actionId) {
-        await appendRunLog(runId, `Skipping step ${node.id}: no Composio action mapped.`);
+      if (!isActionNode(node)) {
+        await appendRunLog(
+          runId,
+          `Skipping control step ${node.id} (${node.nodeType || "control"}): runtime control-flow execution is not enabled yet.`
+        );
         await markRunStepStatus(runId, node.id, "skipped");
         previousResults.push({
           nodeId: node.id,
           success: true,
-          output: "Skipped — no tool mapped.",
+          output: "Skipped control step.",
           error: null,
         });
         continue;
