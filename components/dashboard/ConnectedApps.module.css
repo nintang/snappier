@@ -42,14 +42,43 @@
 }
 
 .grid {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
+  overflow: hidden;
   padding-bottom: 4px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 6%,
+    black 94%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 6%,
+    black 94%,
+    transparent 100%
+  );
 }
 
+.marqueeTrack {
+  display: flex;
+  gap: 8px;
+  width: max-content;
+  animation: marquee 2000s linear infinite;
+}
+
+.marqueeTrack:hover {
+  animation-play-state: paused;
+}
+
+@keyframes marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
 
 .grid::-webkit-scrollbar {
   display: none;
@@ -163,6 +192,12 @@
 
   .divider {
     padding: 0 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marqueeTrack {
+    animation: none;
   }
 }
 

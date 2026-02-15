@@ -140,19 +140,10 @@ export function ConnectedApps() {
           )}
         </div>
         <div className={styles.grid}>
-          {toolkits.map((toolkit, index) => (
-            <motion.div
-              key={toolkit.slug}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                delay: 0.9 + index * 0.05,
-                duration: 0.4,
-                ease: [0.22, 1, 0.36, 1]
-              }}
-              style={{ display: 'contents' }}
-            >
+          <div className={styles.marqueeTrack}>
+            {[...toolkits, ...toolkits].map((toolkit, index) => (
               <AppPill
+                key={`${toolkit.slug}-${index}`}
                 slug={toolkit.slug}
                 name={toolkit.name}
                 logo={toolkit.logo}
@@ -160,8 +151,8 @@ export function ConnectedApps() {
                 connecting={connecting === toolkit.slug}
                 onConnect={handleConnect}
               />
-            </motion.div>
-          ))}
+            ))}
+          </div>
         </div>
       </motion.section>
       <div className={styles.divider}>
