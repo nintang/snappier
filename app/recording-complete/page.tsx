@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import { getProcessResult } from "@/lib/process-store";
 import { RecordingComplete } from "@/components/recording-complete/RecordingComplete";
-import { formatDuration, getActionCount } from "@/lib/process-presenter";
-import { detectToolsForProcess } from "@/lib/tools";
 
 export const metadata: Metadata = {
   title: "Recording Complete — Workflow Studio",
@@ -40,16 +38,9 @@ export default async function RecordingCompletePage({ searchParams }: Props) {
     );
   }
 
-  const duration = formatDuration(payload.startedAt, payload.completedAt);
-  const actionCount = getActionCount(payload);
-  const toolCount = (await detectToolsForProcess(payload)).length;
-
   return (
     <RecordingComplete
       processId={processId}
-      duration={duration}
-      actionCount={actionCount}
-      toolCount={toolCount}
       hasVideo={!!payload.video}
     />
   );

@@ -1,25 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Clock, MousePointerClick, Plug, ArrowRight, Play, RotateCcw } from "lucide-react";
+import { Play, RotateCcw } from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
 import styles from "./RecordingComplete.module.css";
 
 type RecordingCompleteProps = {
   processId: string;
-  duration: string;
-  actionCount: number;
-  toolCount: number;
   hasVideo: boolean;
 };
 
 export function RecordingComplete({
   processId,
-  duration,
-  actionCount,
-  toolCount,
   hasVideo,
 }: RecordingCompleteProps) {
   const router = useRouter();
@@ -88,30 +81,6 @@ export function RecordingComplete({
           </div>
         )}
 
-        <div className={styles.metaRow}>
-          <div className={styles.metaCard}>
-            <Clock size={18} color="var(--color-stone-400)" />
-            <div className={styles.metaInfo}>
-              <span className={styles.metaValue}>{duration}</span>
-              <span className={styles.metaLabel}>Duration</span>
-            </div>
-          </div>
-          <div className={styles.metaCard}>
-            <MousePointerClick size={18} color="var(--color-stone-400)" />
-            <div className={styles.metaInfo}>
-              <span className={styles.metaValue}>{actionCount} captured</span>
-              <span className={styles.metaLabel}>Actions</span>
-            </div>
-          </div>
-          <div className={styles.metaCard}>
-            <Plug size={18} color="var(--color-stone-400)" />
-            <div className={styles.metaInfo}>
-              <span className={styles.metaValue}>{toolCount} detected</span>
-              <span className={styles.metaLabel}>Tools</span>
-            </div>
-          </div>
-        </div>
-
         <div className={styles.ctaRow}>
           <button
             className={styles.ctaPrimary}
@@ -129,14 +98,6 @@ export function RecordingComplete({
           </button>
         </div>
         {discardError && <p className={styles.errorText}>{discardError}</p>}
-
-        {toolCount > 0 && (
-          <Link href={`/connect/${encodeURIComponent(processId)}`} className={styles.connectionHint}>
-            <Plug size={16} />
-            <span>{toolCount} tools detected — set up connections to enable automation</span>
-            <ArrowRight size={14} />
-          </Link>
-        )}
       </section>
     </div>
   );
