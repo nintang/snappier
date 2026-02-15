@@ -363,7 +363,11 @@ const plannedNodeSchema = z.object({
 const workflowPlanSchema = z.object({
   steps: z
     .array(plannedNodeSchema)
-    .describe("Ordered list of 3-10 workflow steps that reproduce the recorded user actions via API tools"),
+    .min(1)
+    .max(20)
+    .describe(
+      "Ordered list of workflow steps that reproduce the recorded user actions via API tools (maximum 20 steps)."
+    ),
 });
 
 const intentSummarySchema = z.object({
@@ -617,6 +621,221 @@ function prioritizeToolsForPlanning(tools: PlannerTool[], searchQuery: string) {
       return a.index - b.index;
     })
     .map((entry) => entry.tool);
+}
+
+type IntentProfile = {
+  hasSearchIntent: boolean;
+  hasExtractionIntent: boolean;
+  hasSpreadsheetIntent: boolean;
+  likelyRepeatedDataEntry: boolean;
+};
+
+function buildIntentProfile(signals: PlanningSignal[]): IntentProfile {
+  const blob = signals
+    .map((step) =>
+      [
+        step.kind,
+        step.title ?? "",
+        step.description,
+        step.intent ?? "",
+        step.target ?? "",
+        step.pageUrl ?? "",
+      ].join(" ")
+    )
+    .join(" ")
+    .toLowerCase();
+
+  const hasSearchIntent =
+    /\b(search|query|google search|find results|lookup)\b/.test(blob) ||
+    /google\.com\/search/.test(blob);
+  const hasExtractionIntent =
+    /\b(copy|highlight|extract|select text|scrape|read content)\b/.test(blob) ||
+    /architecturalplants|linkedin|article|headline/.test(blob);
+  const hasSpreadsheetIntent =
+    /\b(spreadsheet|sheet|cell|row|column|paste|append)\b/.test(blob) ||
+    /docs\.google\.com\/spreadsheets/.test(blob);
+  const likelyRepeatedDataEntry =
+    /\b(second|third|next)\b/.test(blob) ||
+    (blob.match(/\bpaste\b/g) ?? []).length >= 2 ||
+    (blob.match(/\bcopy\b/g) ?? []).length >= 2;
+
+  return {
+    hasSearchIntent,
+    hasExtractionIntent,
+    hasSpreadsheetIntent,
+    likelyRepeatedDataEntry,
+  };
+}
+
+function getPlannedToolText(step: PlannedStep, tools: PlannerTool[]) {
+  const selectedTool =
+    step.toolIndex >= 0 && step.toolIndex < tools.length ? tools[step.toolIndex] : null;
+  if (!selectedTool) return "";
+  return `${selectedTool.toolkitSlug ?? ""} ${selectedTool.slug} ${selectedTool.name} ${selectedTool.description}`.toLowerCase();
+}
+
+function getAvailableToolText(tools: PlannerTool[]) {
+  return tools
+    .map((tool) => `${tool.toolkitSlug ?? ""} ${tool.slug} ${tool.name} ${tool.description}`.toLowerCase())
+    .join(" ");
+}
+
+function isPlanTooCompressed(args: {
+  plannedSteps: PlannedStep[];
+  tools: PlannerTool[];
+  profile: IntentProfile;
+}) {
+  const { plannedSteps, tools, profile } = args;
+  const toolText = plannedSteps.map((step) => getPlannedToolText(step, tools)).join(" ");
+  const availableToolText = getAvailableToolText(tools);
+
+  const hasAvailableSearchTool = /\b(search|query|find|lookup)\b/.test(availableToolText);
+  const hasAvailableExtractTool = /\b(extract|scrape|crawl|read|fetch|content)\b/.test(
+    availableToolText
+  );
+
+  const hasSearchCoverage = /\b(search|query|find|lookup)\b/.test(toolText);
+  const hasExtractCoverage = /\b(extract|scrape|crawl|read|fetch|content)\b/.test(toolText);
+  const hasSpreadsheetCoverage =
+    /\b(sheet|spreadsheet|row|cell|column)\b/.test(toolText) ||
+    /\bgooglesheets\b/.test(toolText);
+  const hasLoopTag = plannedSteps.some((step) => Boolean(normalizeLoopGroup(step.loopGroup)));
+
+  const missingSearch = profile.hasSearchIntent && hasAvailableSearchTool && !hasSearchCoverage;
+  const missingExtract =
+    profile.hasExtractionIntent && hasAvailableExtractTool && !hasExtractCoverage;
+  const missingSheet = profile.hasSpreadsheetIntent && !hasSpreadsheetCoverage;
+  const missingLoopHint = profile.likelyRepeatedDataEntry && !hasLoopTag;
+  const overlyShortForMultiPhase =
+    plannedSteps.length <= 3 &&
+    (profile.hasSearchIntent || profile.hasExtractionIntent) &&
+    !hasLoopTag;
+
+  return {
+    compressed:
+      missingSearch ||
+      missingExtract ||
+      missingSheet ||
+      missingLoopHint ||
+      overlyShortForMultiPhase,
+    reasonParts: [
+      missingSearch ? "missing search/discovery step coverage" : null,
+      missingExtract ? "missing extraction/read-content coverage" : null,
+      missingSheet ? "missing spreadsheet write coverage" : null,
+      missingLoopHint ? "missing loop grouping despite repeated data-entry intent" : null,
+      overlyShortForMultiPhase ? "plan is too short for multi-phase recording intent" : null,
+    ].filter((part): part is string => Boolean(part)),
+  };
+}
+
+function findToolIndexByCapability(
+  tools: PlannerTool[],
+  capability: "search" | "extract"
+) {
+  const pattern =
+    capability === "search"
+      ? /\b(search|query|find|lookup)\b/
+      : /\b(extract|scrape|crawl|read|fetch|content)\b/;
+  return tools.findIndex((tool) =>
+    pattern.test(`${tool.toolkitSlug ?? ""} ${tool.slug} ${tool.name} ${tool.description}`.toLowerCase())
+  );
+}
+
+function hasStepCoverage(
+  steps: PlannedStep[],
+  tools: PlannerTool[],
+  capability: "search" | "extract" | "spreadsheet"
+) {
+  const pattern =
+    capability === "search"
+      ? /\b(search|query|find|lookup)\b/
+      : capability === "extract"
+        ? /\b(extract|scrape|crawl|read|fetch|content)\b/
+        : /\b(sheet|spreadsheet|row|cell|column|googlesheets)\b/;
+
+  return steps.some((step) => pattern.test(getPlannedToolText(step, tools)));
+}
+
+function findFirstContentUrl(payload: ProcessPayload, planningSignals: PlanningSignal[]) {
+  const signalUrl = planningSignals
+    .map((step) => step.pageUrl ?? null)
+    .find(
+      (value): value is string =>
+        Boolean(value) &&
+        !value.includes("google.com/search") &&
+        !value.includes("docs.google.com/spreadsheets") &&
+        !value.includes("app.snappier.com")
+    );
+  if (signalUrl) return signalUrl;
+
+  const urls = collectProcessUrls(payload);
+  return (
+    urls.find(
+      (value) =>
+        !value.includes("google.com/search") &&
+        !value.includes("docs.google.com/spreadsheets") &&
+        !value.includes("app.snappier.com")
+    ) ?? null
+  );
+}
+
+function enforceIntentCoverage(args: {
+  plannedSteps: PlannedStep[];
+  tools: PlannerTool[];
+  profile: IntentProfile;
+  payload: ProcessPayload;
+  planningSignals: PlanningSignal[];
+}): { steps: PlannedStep[]; repairReasons: string[] } {
+  const { plannedSteps, tools, profile, payload, planningSignals } = args;
+  const repaired = [...plannedSteps];
+  const repairReasons: string[] = [];
+
+  if (profile.hasSearchIntent && !hasStepCoverage(repaired, tools, "search")) {
+    const searchToolIndex = findToolIndexByCapability(tools, "search");
+    if (searchToolIndex >= 0) {
+      const quoted = pickFirstQuotedValue(
+        planningSignals.map((step) => step.description).join(" ")
+      );
+      repaired.unshift({
+        title: "Search source content",
+        description: "Search for the target source content on the web.",
+        toolIndex: searchToolIndex,
+        inputs: quoted ? { query: quoted } : {},
+        loopGroup: null,
+      });
+      repairReasons.push("inserted missing search/discovery step");
+    }
+  }
+
+  if (profile.hasExtractionIntent && !hasStepCoverage(repaired, tools, "extract")) {
+    const extractToolIndex = findToolIndexByCapability(tools, "extract");
+    if (extractToolIndex >= 0) {
+      const spreadsheetIndex = repaired.findIndex((step) =>
+        /\b(sheet|spreadsheet|row|cell|column|googlesheets)\b/.test(
+          getPlannedToolText(step, tools)
+        )
+      );
+      const loopGroup =
+        (repaired.find((step) => normalizeLoopGroup(step.loopGroup))?.loopGroup ?? null) ||
+        (profile.likelyRepeatedDataEntry ? "items" : null);
+      const contentUrl = findFirstContentUrl(payload, planningSignals);
+      const extractStep: PlannedStep = {
+        title: "Extract source data",
+        description: "Read and extract the item content from the source page.",
+        toolIndex: extractToolIndex,
+        inputs: contentUrl ? { urls: [contentUrl] } : {},
+        loopGroup,
+      };
+      if (spreadsheetIndex >= 0) {
+        repaired.splice(spreadsheetIndex, 0, extractStep);
+      } else {
+        repaired.push(extractStep);
+      }
+      repairReasons.push("inserted missing extraction/read-content step");
+    }
+  }
+
+  return { steps: repaired, repairReasons };
 }
 
 function createLinearEdges(
@@ -902,6 +1121,7 @@ ${JSON.stringify(summarySteps, null, 2)}`,
           repeatGroup: normalizeLoopGroup(step.repeatGroup),
         }))
     : buildRepeatHints(summarySteps);
+  const intentProfile = buildIntentProfile(planningSignals);
   const semanticActionCount = payload.trace?.semanticActions.length ?? 0;
   const deterministicPlanStepCount =
     payload.trace?.deterministicPlan?.steps.length ?? 0;
@@ -975,21 +1195,23 @@ ${JSON.stringify(summarySteps, null, 2)}`,
     return entry;
   });
 
-  // Single LLM call to plan the entire workflow
+  // LLM planning (with one strict retry if the first plan is over-compressed)
   let plannedSteps: PlannedStep[] = [];
   let llmError: string | null = null;
+  let planCompressionReason: string | null = null;
 
   if (apiKey && allTools.length > 0) {
     try {
       const gateway = createGateway({ apiKey });
       const plannerModel = resolveWorkflowPlannerModel();
-      const { object } = await generateObject({
-        model: gateway(plannerModel),
-        schema: workflowPlanSchema,
-        system: `You are a workflow planner. Given a full browser recording (sequence of user actions) and a catalog of API tools, produce a workflow that reproduces what the user did via API calls.
+      const runPlanner = async (strictMode: boolean) => {
+        const { object } = await generateObject({
+          model: gateway(plannerModel),
+          schema: workflowPlanSchema,
+          system: `You are a workflow planner. Given a full browser recording (sequence of user actions) and a catalog of API tools, produce a workflow that reproduces what the user did via API calls.
 
 Rules:
-- Output 3-10 steps that map the user's actions to API tool calls.
+- Output as many steps as needed to faithfully map user actions to API tool calls, up to 20 steps.
 - Each step should pick the BEST matching tool from the catalog (by index). Use -1 only if no tool fits.
 - For each step, infer as many input parameter values as possible from the recording data (URLs visited, text typed, buttons clicked, page titles, etc.).
 - Collapse rapid sequences (e.g. multiple keystrokes) into a single step.
@@ -1007,11 +1229,14 @@ Common action-to-tool mapping hints (do not hardcode specific actions):
 - For spreadsheet writing intent, prioritize tools whose names/descriptions indicate add row/update cell/create sheet/table behavior.
 - Only choose tools that actually exist in the provided catalog. If no suitable tool exists, return toolIndex -1.
 - Never emit standalone steps for tab switching, tab focus changes, browser back/forward, popup close buttons, or stop-recording actions.
+${strictMode ? `- Do NOT compress away major phases. If recording includes discovery/search, extraction/read-content, and destination write, keep explicit steps for each phase.
+- If repeated item collection is evident, use loopGroup on contiguous repeated steps.
+- Very short plans are only acceptable for truly single-phase tasks.` : ""}
 
 Output quality:
 - Prefer intent-level steps over low-level UI replay.
 - Minimize unresolved required inputs by selecting tools whose required parameters can be inferred from the recording.`,
-        prompt: `## Browser Recording Events
+          prompt: `## Browser Recording Events
 ${compactRecording}
 
 ## Intent Summarizer Output
@@ -1036,16 +1261,43 @@ ${JSON.stringify(repeatHints, null, 2)}
 
 ## Available API Tools
 ${JSON.stringify(toolCatalog, null, 2)}`,
-        temperature: 0,
-        maxOutputTokens: 4096,
+          temperature: 0,
+          maxOutputTokens: 4096,
+        });
+        return object.steps.map((step) => ({
+          title: step.title,
+          description: step.description,
+          toolIndex: step.toolIndex,
+          inputs: step.inputs,
+          loopGroup: normalizeLoopGroup(step.loopGroup),
+        }));
+      };
+
+      plannedSteps = await runPlanner(false);
+      const compressionCheck = isPlanTooCompressed({
+        plannedSteps,
+        tools: allTools,
+        profile: intentProfile,
       });
-      plannedSteps = object.steps.map((step) => ({
-        title: step.title,
-        description: step.description,
-        toolIndex: step.toolIndex,
-        inputs: step.inputs,
-        loopGroup: normalizeLoopGroup(step.loopGroup),
-      }));
+      if (compressionCheck.compressed) {
+        planCompressionReason = compressionCheck.reasonParts.join("; ");
+        plannedSteps = await runPlanner(true);
+      }
+
+      const enforced = enforceIntentCoverage({
+        plannedSteps,
+        tools: allTools,
+        profile: intentProfile,
+        payload,
+        planningSignals,
+      });
+      plannedSteps = enforced.steps;
+      if (enforced.repairReasons.length > 0) {
+        const reason = enforced.repairReasons.join("; ");
+        planCompressionReason = planCompressionReason
+          ? `${planCompressionReason}; ${reason}`
+          : reason;
+      }
     } catch (error) {
       llmError = error instanceof Error ? error.message : "LLM planning call failed.";
     }
@@ -1192,6 +1444,9 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
         : "ready";
 
   const reasonParts: string[] = [];
+  if (planCompressionReason) {
+    reasonParts.push(`Planner retry: ${planCompressionReason}`);
+  }
   if (loopAwareGraph.reason) reasonParts.push(loopAwareGraph.reason);
   if (intentSummaryError) reasonParts.push(`Intent summary: ${intentSummaryError}`);
   if (intentSummary?.assumptions.length) {
