@@ -23,6 +23,8 @@ function collectPagesVisited(rawEvents: TraceEvent[]) {
 
   for (const event of rawEvents) {
     if (event.type === "page.navigation" && typeof event.details.toUrl === "string" && event.details.toUrl) {
+      // Skip initial tab snapshots — pre-existing tabs at recording start
+      if (event.details.trigger === "initial_snapshot") continue;
       pages.add(event.details.toUrl);
       continue;
     }

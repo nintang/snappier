@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getProcessResult } from "@/lib/process-store";
 import { RecordingComplete } from "@/components/recording-complete/RecordingComplete";
+import { detectToolsFromProcess, formatDuration, getActionCount } from "@/lib/process-presenter";
 
 export const metadata: Metadata = {
   title: "Recording Complete — Workflow Studio",
@@ -10,21 +11,19 @@ type Props = {
   searchParams: Promise<{ processId?: string }>;
 };
 
-function formatDuration(startedAt: string, completedAt: string): string {
-  const start = new Date(startedAt).getTime();
-  const end = new Date(completedAt).getTime();
-  const totalSeconds = Math.round((end - start) / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes} min ${seconds} sec`;
-}
-
 export default async function RecordingCompletePage({ searchParams }: Props) {
   const { processId } = await searchParams;
+  const emptyStateStyle = {
+    minHeight: "100dvh",
+    padding: 24,
+    display: "grid",
+    placeItems: "center",
+    textAlign: "center" as const,
+  };
 
   if (!processId) {
     return (
-      <main style={{ padding: 48, textAlign: "center" }}>
+      <main style={emptyStateStyle}>
         <p>No process ID provided.</p>
       </main>
     );
@@ -34,15 +33,15 @@ export default async function RecordingCompletePage({ searchParams }: Props) {
 
   if (!payload) {
     return (
-      <main style={{ padding: 48, textAlign: "center" }}>
+      <main style={emptyStateStyle}>
         <p>Process not found.</p>
       </main>
     );
   }
 
   const duration = formatDuration(payload.startedAt, payload.completedAt);
-  const actionCount = payload.trace?.semanticActions?.length ?? payload.activities.length;
-  const toolCount = 3; // Mock — would be derived from analyzing URLs/domains in semantic actions
+  const actionCount = getActionCount(payload);
+  const toolCount = detectToolsFromProcess(payload).length;
 
   return (
     <RecordingComplete

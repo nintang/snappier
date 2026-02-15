@@ -3,9 +3,12 @@ import {
   buildTraceFromLegacyActivities,
   normalizeActivities,
   normalizeTraceV2,
+  patchProcessAiSteps,
   saveProcessResult,
   saveProcessVideo,
+  type ProcessPayload,
 } from "@/lib/process-store";
+import { summarizeWorkflow } from "@/lib/workflow-summarizer";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
@@ -31,7 +34,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
   }
 
-  const sourceTabNumeric = Number(sourceTabRaw);
+  const sourceTabTrimmed = sourceTabRaw.trim();
+  const sourceTabNumeric = sourceTabTrimmed ? Number(sourceTabTrimmed) : Number.NaN;
   const sourceTabId = Number.isFinite(sourceTabNumeric) ? sourceTabNumeric : null;
 
   let activities =
@@ -61,7 +65,7 @@ export async function POST(request: Request) {
   }
 
   const processId = randomUUID();
-  await saveProcessResult(processId, {
+  const savedPayload: ProcessPayload = {
     sourceTabId,
     startedAt,
     completedAt,
@@ -69,7 +73,9 @@ export async function POST(request: Request) {
     video: null,
     activities,
     trace,
-  });
+    aiSteps: null,
+  };
+  await saveProcessResult(processId, savedPayload);
 
   const videoSaved = await saveProcessVideo(processId, {
     mimeType: videoFile.type || "video/webm",
@@ -78,6 +84,17 @@ export async function POST(request: Request) {
   if (!videoSaved) {
     return NextResponse.json({ error: "Failed to store video" }, { status: 500 });
   }
+
+  // Fire-and-forget: summarize with LLM in background
+  summarizeWorkflow(savedPayload)
+    .then((aiSteps) => {
+      if (aiSteps.length > 0) {
+        return patchProcessAiSteps(processId, aiSteps);
+      }
+    })
+    .catch(() => {
+      // Graceful degradation — UI falls back to heuristic steps
+    });
 
   return NextResponse.json({ processId });
 }

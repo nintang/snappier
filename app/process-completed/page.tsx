@@ -8,6 +8,6 @@ export default async function ProcessCompletedPage({ searchParams }: Props) {
   const { processId } = await searchParams;
   const target = processId
     ? `/recording-complete?processId=${encodeURIComponent(processId)}`
-    : "/dashboard";
+    : "/start";
   redirect(target);
 }
