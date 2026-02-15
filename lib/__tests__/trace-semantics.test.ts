@@ -89,6 +89,44 @@ describe("deriveSemanticActions", () => {
     expect(switchTab?.confidenceReason).toContain("tab.activated");
   });
 
+  it("skips initial_snapshot navigations and does not produce semantic actions", () => {
+    const rawEvents = normalizeRawEvents(
+      [
+        makeBaseEvent({
+          eventId: "evt-snapshot",
+          type: "page.navigation",
+          elapsedMs: 10,
+          details: { fromUrl: null, toUrl: "https://chatgpt.com/c/abc", trigger: "initial_snapshot" },
+        }),
+        makeBaseEvent({
+          eventId: "evt-snapshot-2",
+          type: "page.navigation",
+          elapsedMs: 12,
+          url: "https://www.google.com",
+          details: { fromUrl: null, toUrl: "https://www.google.com", trigger: "initial_snapshot" },
+        }),
+        makeBaseEvent({
+          eventId: "evt-real-nav",
+          type: "page.navigation",
+          elapsedMs: 5000,
+          details: { fromUrl: null, toUrl: "https://example.com/app", trigger: "load" },
+        }),
+      ],
+      {
+        startedAt: "2026-02-14T00:00:00.000Z",
+        sessionId: "session-semantics",
+        defaultTabId: 1,
+      }
+    );
+
+    const actions = deriveSemanticActions(rawEvents);
+    const navActions = actions.filter((a) => a.kind === "navigate");
+
+    // Only the real navigation should produce a semantic action
+    expect(navActions).toHaveLength(1);
+    expect(navActions[0].description).toContain("/app");
+  });
+
   it("scores generic div clicks lower and includes explicit reason", () => {
     const rawEvents = normalizeRawEvents(
       [

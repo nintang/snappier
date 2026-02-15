@@ -121,6 +121,64 @@ describe("normalizeRawEvents", () => {
     expect(clickEvent.details.textSnippet).toBe("hello");
     expect(clickEvent.details.areaSource).toBe("target");
   });
+
+  it("preserves initial_snapshot trigger on page.navigation events", () => {
+    const events = normalizeRawEvents(
+      [
+        {
+          eventId: "evt-snap",
+          sessionId: "session-snap",
+          type: "page.navigation",
+          timestamp: "2026-02-14T00:00:00.015Z",
+          elapsedMs: 15,
+          tabId: 3,
+          url: "https://chatgpt.com/c/abc",
+          pageTitle: "ChatGPT",
+          area: "unknown",
+          target: null,
+          selector: null,
+          label: null,
+          details: {
+            fromUrl: null,
+            toUrl: "https://chatgpt.com/c/abc",
+            trigger: "initial_snapshot",
+          },
+        },
+        {
+          eventId: "evt-real",
+          sessionId: "session-snap",
+          type: "page.navigation",
+          timestamp: "2026-02-14T00:00:05.000Z",
+          elapsedMs: 5000,
+          tabId: 3,
+          url: "https://example.com/app",
+          pageTitle: "App",
+          area: "unknown",
+          target: null,
+          selector: null,
+          label: null,
+          details: {
+            fromUrl: null,
+            toUrl: "https://example.com/app",
+            trigger: "load",
+          },
+        },
+      ],
+      { startedAt: "2026-02-14T00:00:00.000Z", sessionId: "session-snap", defaultTabId: 3 }
+    );
+
+    expect(events).toHaveLength(2);
+
+    const snapshot = events[0];
+    expect(snapshot.type).toBe("page.navigation");
+    if (snapshot.type !== "page.navigation") return;
+    expect(snapshot.details.trigger).toBe("initial_snapshot");
+
+    const real = events[1];
+    expect(real.type).toBe("page.navigation");
+    if (real.type !== "page.navigation") return;
+    expect(real.details.trigger).toBe("load");
+  });
 });
 
 describe("normalizeSemanticActions", () => {
@@ -236,6 +294,7 @@ describe("compact trace persistence", () => {
           domSummaryCount: 1,
         },
       },
+      aiSteps: null,
     });
 
     const filePath = path.join(process.cwd(), ".process-store", `${processId}.json`);
