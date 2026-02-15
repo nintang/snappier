@@ -18,8 +18,8 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "Snappier",
-  description: "Record, automate, and replay browser workflows — snappier than Zapier",
+  title: "Workflow Studio",
+  description: "Record, automate, and replay browser workflows",
 };
 
 export default function RootLayout({
