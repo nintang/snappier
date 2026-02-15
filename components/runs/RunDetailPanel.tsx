@@ -177,7 +177,7 @@ export function RunDetailPanel({ run }: RunDetailPanelProps) {
               rel="noopener noreferrer"
               className={styles.metaLink}
             >
-              Open Browserbase session
+              Open session
             </a>
           </div>
         )}

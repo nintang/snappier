@@ -10,7 +10,7 @@ type ToolCardProps = {
   description: string;
   icon: string;
   connected: boolean;
-  onConnect?: (toolId: string) => void;
+  onConnect?: (toolId: string) => void | Promise<void>;
   connectDisabled?: boolean;
 };
 

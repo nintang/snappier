@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plug, Info } from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
 import { ToolCard } from "./ToolCard";
 import type { ProcessPayload } from "@/lib/process-store";
-import { detectToolsFromProcess, getConnectionStorageKey } from "@/lib/process-presenter";
+import { detectToolsFromProcess } from "@/lib/process-presenter";
 import styles from "./ConnectionGate.module.css";
 
 type ConnectionGateProps = {
@@ -15,25 +15,15 @@ type ConnectionGateProps = {
 
 type LoadState = "loading" | "ready" | "error";
 
-function parseConnectionMap(raw: string | null) {
-  if (!raw) return {} as Record<string, boolean>;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.entries(parsed).map(([key, value]) => [key, Boolean(value)])
-    );
-  } catch {
-    return {} as Record<string, boolean>;
-  }
-}
-
 export function ConnectionGate({ workflowId }: ConnectionGateProps) {
   const router = useRouter();
   const [processData, setProcessData] = useState<ProcessPayload | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [connections, setConnections] = useState<Record<string, boolean>>({});
+  const [connecting, setConnecting] = useState<string | null>(null);
 
+  // Load workflow data
   useEffect(() => {
     let canceled = false;
 
@@ -73,30 +63,66 @@ export function ConnectionGate({ workflowId }: ConnectionGateProps) {
     return detectToolsFromProcess(processData);
   }, [processData]);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const key = getConnectionStorageKey(workflowId);
-    const persisted = parseConnectionMap(window.localStorage.getItem(key));
+  // Fetch real connection status from Composio for each detected tool
+  const fetchConnectionStatuses = useCallback(async () => {
+    if (tools.length === 0) return;
+
+    const statuses = await Promise.all(
+      tools.map(async (tool) => {
+        try {
+          const res = await fetch(
+            `/api/connections/status?entityId=${encodeURIComponent(workflowId)}&toolId=${encodeURIComponent(tool.id)}`
+          );
+          if (!res.ok) return { toolId: tool.id, connected: false };
+          const data = (await res.json()) as { toolId: string; connected: boolean };
+          return data;
+        } catch {
+          return { toolId: tool.id, connected: false };
+        }
+      })
+    );
+
     const next: Record<string, boolean> = {};
-
-    for (const tool of tools) {
-      next[tool.id] = Boolean(persisted[tool.id]);
+    for (const status of statuses) {
+      next[status.toolId] = status.connected;
     }
-
     setConnections(next);
-  }, [workflowId, tools]);
+  }, [tools, workflowId]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || tools.length === 0) return;
-    const key = getConnectionStorageKey(workflowId);
-    window.localStorage.setItem(key, JSON.stringify(connections));
-  }, [workflowId, tools.length, connections]);
+    void fetchConnectionStatuses();
+  }, [fetchConnectionStatuses]);
 
   const connectedCount = tools.reduce((count, tool) => count + (connections[tool.id] ? 1 : 0), 0);
   const allConnected = tools.length === 0 || connectedCount === tools.length;
 
-  const handleConnect = (toolId: string) => {
-    setConnections((current) => ({ ...current, [toolId]: true }));
+  const handleConnect = async (toolId: string) => {
+    setConnecting(toolId);
+    try {
+      const callbackUrl = `${window.location.origin}/api/connections/callback?entityId=${encodeURIComponent(workflowId)}`;
+
+      const res = await fetch("/api/connections/initiate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          toolId,
+          entityId: workflowId,
+          redirectUrl: callbackUrl,
+        }),
+      });
+
+      if (!res.ok) {
+        const err = (await res.json()) as { error?: string };
+        throw new Error(err.error ?? "Failed to initiate connection");
+      }
+
+      const data = (await res.json()) as { redirectUrl: string };
+      // Redirect the user to the Composio OAuth page
+      window.location.href = data.redirectUrl;
+    } catch (error) {
+      console.error("[ConnectionGate] connect error:", error);
+      setConnecting(null);
+    }
   };
 
   return (
@@ -141,7 +167,7 @@ export function ConnectionGate({ workflowId }: ConnectionGateProps) {
               {...tool}
               connected={Boolean(connections[tool.id])}
               onConnect={handleConnect}
-              connectDisabled={loadState !== "ready"}
+              connectDisabled={loadState !== "ready" || connecting === tool.id}
             />
           ))}
           {loadState === "ready" && tools.length === 0 && (

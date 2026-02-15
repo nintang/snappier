@@ -44,11 +44,12 @@ const SEMANTIC_KIND_LABELS: Record<SemanticActionKind, string> = {
   unknown: "Action",
 };
 
-const TOOL_DEFINITIONS: Array<
-  DetectedTool & {
-    patterns: RegExp[];
-  }
-> = [
+export type ToolDefinition = DetectedTool & {
+  patterns: RegExp[];
+  composioApp: string | null;
+};
+
+const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     id: "gmail",
     name: "Gmail",
@@ -56,6 +57,7 @@ const TOOL_DEFINITIONS: Array<
     description: "Read and send email messages.",
     icon: "📧",
     patterns: [/mail\.google\.com/i, /\bgmail\b/i],
+    composioApp: "gmail",
   },
   {
     id: "google-sheets",
@@ -64,6 +66,7 @@ const TOOL_DEFINITIONS: Array<
     description: "Read and update spreadsheet rows.",
     icon: "📊",
     patterns: [/docs\.google\.com\/spreadsheets/i, /\bgoogle sheets\b/i, /\bsheets\b/i],
+    composioApp: "googlesheets",
   },
   {
     id: "slack",
@@ -72,6 +75,7 @@ const TOOL_DEFINITIONS: Array<
     description: "Send notifications and messages.",
     icon: "💬",
     patterns: [/slack\.com/i, /\bslack\b/i],
+    composioApp: "slack",
   },
   {
     id: "notion",
@@ -80,6 +84,7 @@ const TOOL_DEFINITIONS: Array<
     description: "Read and update workspace pages.",
     icon: "🧠",
     patterns: [/notion\.(so|site)/i, /\bnotion\b/i],
+    composioApp: "notion",
   },
   {
     id: "xero",
@@ -88,6 +93,7 @@ const TOOL_DEFINITIONS: Array<
     description: "Create and manage accounting entries.",
     icon: "📘",
     patterns: [/xero\.com/i, /\bxero\b/i],
+    composioApp: "xero",
   },
   {
     id: "salesforce",
@@ -96,6 +102,16 @@ const TOOL_DEFINITIONS: Array<
     description: "Update opportunities and records.",
     icon: "☁️",
     patterns: [/salesforce\.com/i, /\bsalesforce\b/i],
+    composioApp: "salesforce",
+  },
+  {
+    id: "github",
+    name: "GitHub",
+    category: "Development",
+    description: "Manage repositories, issues, and pull requests.",
+    icon: "🐙",
+    patterns: [/github\.com/i, /\bgithub\b/i],
+    composioApp: "github",
   },
 ];
 
@@ -426,4 +442,11 @@ export function detectToolsFromProcess(payload: ProcessPayload, maxTools = 6): D
 
 export function getConnectionStorageKey(workflowId: string) {
   return `treehacks.connections.${workflowId}`;
+}
+
+/**
+ * Look up a tool definition by its ID.
+ */
+export function getToolDefinitionById(toolId: string): ToolDefinition | undefined {
+  return TOOL_DEFINITIONS.find((t) => t.id === toolId);
 }

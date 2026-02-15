@@ -2,9 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { DeterministicStep } from "@/lib/deterministic-plan";
-
-export type RunEngine = "deterministic" | "semantic";
+export type RunEngine = "composio" | "deterministic" | "semantic";
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type RunStepStatus = "pending" | "running" | "succeeded" | "failed" | "skipped";
 
@@ -40,7 +38,6 @@ export type RunRecord = {
 
 const STORE_DIR = path.join(process.cwd(), ".process-store");
 const RUN_DIR = path.join(STORE_DIR, "runs");
-const STORAGE_STATE_DIR = path.join(STORE_DIR, "storage-state");
 const RUN_FILE_SUFFIX = ".json";
 const MAX_LOG_LINES = 500;
 
@@ -122,7 +119,12 @@ function normalizeRunRecord(input: unknown): RunRecord | null {
     processId: normalizeText(record.processId, "", 120),
     workflow: normalizeText(record.workflow, "Recorded workflow", 240),
     source: normalizeText(record.source, "browser", 160),
-    engine: normalizeText(record.engine, "").toLowerCase() === "semantic" ? "semantic" : "deterministic",
+    engine: ((): RunEngine => {
+      const raw = normalizeText(record.engine, "").toLowerCase();
+      if (raw === "semantic") return "semantic";
+      if (raw === "deterministic") return "deterministic";
+      return "composio";
+    })(),
     status: normalizeRunStatus(record.status),
     createdAt,
     startedAt,
@@ -152,44 +154,11 @@ async function ensureRunDir() {
   await mkdir(RUN_DIR, { recursive: true });
 }
 
-async function ensureStorageStateDir() {
-  await mkdir(STORAGE_STATE_DIR, { recursive: true });
-}
-
-function formatStepLabel(step: DeterministicStep, index: number): string {
-  if (step.type === "goto") return `Navigate to ${step.url}`;
-  if (step.type === "click") return `Click ${step.selector}`;
-  if (step.type === "fill") return `Fill ${step.selector}`;
-  if (step.type === "press") return `Press ${step.key}`;
-  if (step.type === "submit") return `Submit ${step.selector || "form"}`;
-  if (step.type === "tab.ensure") return `Ensure tab ${step.tabId}`;
-  if (step.type === "tab.activate") return `Activate tab ${step.tabId}`;
-  return `Step ${index + 1}`;
-}
-
-function deterministicStepsToRunSteps(steps: DeterministicStep[]): RunStep[] {
-  return steps.map((step, index) => ({
-    stepId: step.stepId || `step-${index + 1}`,
-    type: step.type,
-    label: formatStepLabel(step, index),
-    status: "pending",
-    startedAt: null,
-    completedAt: null,
-    selector:
-      step.type === "click" || step.type === "fill" || step.type === "submit" || step.type === "press"
-        ? step.selector || null
-        : null,
-    tabId: typeof step.tabId === "number" ? Math.trunc(step.tabId) : null,
-    error: null,
-  }));
-}
-
 export async function createRun(input: {
   processId: string;
   workflow: string;
   source: string;
-  engine: RunEngine;
-  steps?: DeterministicStep[];
+  engine?: RunEngine;
 }): Promise<RunRecord> {
   await ensureRunDir();
 
@@ -199,7 +168,7 @@ export async function createRun(input: {
     processId: normalizeText(input.processId, "", 120),
     workflow: normalizeText(input.workflow, "Recorded workflow", 240),
     source: normalizeText(input.source, "browser", 160),
-    engine: input.engine,
+    engine: input.engine ?? "composio",
     status: "queued",
     createdAt: now,
     startedAt: null,
@@ -208,7 +177,7 @@ export async function createRun(input: {
     sessionId: null,
     sessionUrl: null,
     errorSummary: null,
-    steps: input.steps ? deterministicStepsToRunSteps(input.steps) : [],
+    steps: [],
     logs: [],
   };
 
@@ -387,27 +356,6 @@ export async function setRunSession(
     sessionId: normalizeText(session.sessionId, "", 180) || run.sessionId,
     sessionUrl: normalizeText(session.sessionUrl, "", 2000) || run.sessionUrl,
   }));
-}
-
-export async function readWorkflowStorageState(processId: string): Promise<unknown | null> {
-  const safeId = path.basename(normalizeText(processId, "", 120));
-  if (!safeId) return null;
-  const filePath = path.join(STORAGE_STATE_DIR, `${safeId}.json`);
-  try {
-    const content = await readFile(filePath, "utf8");
-    return JSON.parse(content);
-  } catch {
-    return null;
-  }
-}
-
-export async function saveWorkflowStorageState(processId: string, state: unknown): Promise<boolean> {
-  const safeId = path.basename(normalizeText(processId, "", 120));
-  if (!safeId) return false;
-  await ensureStorageStateDir();
-  const filePath = path.join(STORAGE_STATE_DIR, `${safeId}.json`);
-  await writeFile(filePath, JSON.stringify(state), "utf8");
-  return true;
 }
 
 export function isRunTerminal(status: RunStatus): boolean {
