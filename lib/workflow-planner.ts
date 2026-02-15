@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   collectProcessUrls,
   buildWorkflowSteps,
+  type WorkflowStep,
 } from "@/lib/process-presenter";
 import { deriveToolkitSlugsFromUrls, detectToolsForProcess } from "@/lib/tools";
 import type { ProcessPayload, ProcessActivity } from "@/lib/process-store";
@@ -45,7 +46,27 @@ type PlannedStep = {
   loopGroup?: string | null;
 };
 
-const DEFAULT_WORKFLOW_PLANNER_MODEL = "anthropic/claude-sonnet-4.5";
+type IntentStep = {
+  title: string;
+  description: string;
+  intent: string;
+  repeatGroup?: string | null;
+  confidence?: number;
+};
+
+type PlanningSignal = Pick<
+  WorkflowStep,
+  "kind" | "title" | "description" | "intent" | "target" | "pageUrl"
+>;
+
+type IntentSummary = {
+  goal: string;
+  cleanedSteps: IntentStep[];
+  assumptions: string[];
+  droppedNoise: string[];
+};
+
+const DEFAULT_WORKFLOW_PLANNER_MODEL = "anthropic/claude-3-5-haiku-latest";
 
 function resolveWorkflowPlannerModel() {
   const configured = process.env.WORKFLOW_PLANNER_MODEL?.trim();
@@ -300,6 +321,20 @@ function buildCompactRecording(payload: ProcessPayload): string {
   return "[]";
 }
 
+function buildFullRecordingForIntent(payload: ProcessPayload): string {
+  const activities = payload.activities.map(compactActivity);
+  if (activities.length > 0) {
+    return JSON.stringify(activities.slice(0, 400));
+  }
+
+  const aiSteps = payload.aiSteps ?? [];
+  if (aiSteps.length > 0) {
+    return JSON.stringify(aiSteps.map(compactAiStep));
+  }
+
+  return "[]";
+}
+
 // ---------------------------------------------------------------------------
 // Single-call LLM workflow planner
 // ---------------------------------------------------------------------------
@@ -329,6 +364,36 @@ const workflowPlanSchema = z.object({
   steps: z
     .array(plannedNodeSchema)
     .describe("Ordered list of 3-10 workflow steps that reproduce the recorded user actions via API tools"),
+});
+
+const intentSummarySchema = z.object({
+  goal: z
+    .string()
+    .describe("Single sentence describing the user’s high-level objective."),
+  cleanedSteps: z
+    .array(
+      z.object({
+        title: z.string().describe("Short action label."),
+        description: z
+          .string()
+          .describe("One sentence describing the action without UI mechanics noise."),
+        intent: z.string().describe("Why this step exists in the workflow."),
+        repeatGroup: z
+          .string()
+          .optional()
+          .describe("Shared id for repeated step patterns that should likely be looped."),
+        confidence: z.number().min(0).max(1).optional(),
+      })
+    )
+    .describe("Ordered intent-level steps derived from the full recording."),
+  assumptions: z
+    .array(z.string())
+    .default([])
+    .describe("Reasonable assumptions needed to make the workflow actionable."),
+  droppedNoise: z
+    .array(z.string())
+    .default([])
+    .describe("Examples of low-level browser events intentionally removed."),
 });
 
 // ---------------------------------------------------------------------------
@@ -411,7 +476,7 @@ async function fetchComposioTools(args: {
     }
   }
 
-  return results;
+  return prioritizeToolsForPlanning(results, args.searchQuery);
 }
 
 function extractSearchKeywords(query: string): string[] {
@@ -425,6 +490,133 @@ function extractSearchKeywords(query: string): string[] {
     .filter((t) => t.length >= 3 && !stopWords.has(t));
   // Deduplicate and return unique keywords
   return Array.from(new Set(tokens));
+}
+
+const PLANNING_NOISE_PATTERNS = [
+  /\bnew tab\b/i,
+  /\bchrome tab\b/i,
+  /\bswitch to .*tab\b/i,
+  /\btab bar\b/i,
+  /\bautocomplete suggestion\b/i,
+  /\bclose button\b/i,
+  /\bbrowser back\b/i,
+  /\bstop recording\b/i,
+];
+
+function normalizeOrdinalText(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/\b(first|second|third|fourth|fifth|\d+(st|nd|rd|th))\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isUiNoiseStep(step: WorkflowStep) {
+  const blob = [
+    step.kind,
+    step.title ?? "",
+    step.description,
+    step.target ?? "",
+    step.uiAction ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  return PLANNING_NOISE_PATTERNS.some((pattern) => pattern.test(blob));
+}
+
+function buildPlanningSignals(summarySteps: WorkflowStep[]) {
+  const cleaned: WorkflowStep[] = [];
+
+  for (const step of summarySteps) {
+    if (isUiNoiseStep(step)) continue;
+
+    const previous = cleaned[cleaned.length - 1];
+    if (previous) {
+      const prevKey = normalizeOrdinalText(
+        `${previous.kind} ${previous.title ?? ""} ${previous.description} ${previous.intent ?? ""}`
+      );
+      const nextKey = normalizeOrdinalText(
+        `${step.kind} ${step.title ?? ""} ${step.description} ${step.intent ?? ""}`
+      );
+      if (prevKey && nextKey && prevKey === nextKey) continue;
+    }
+
+    cleaned.push(step);
+  }
+
+  return cleaned.slice(0, 12);
+}
+
+function buildRepeatHints(summarySteps: WorkflowStep[]) {
+  const counts = new Map<string, number>();
+  for (const step of summarySteps) {
+    const key = normalizeOrdinalText(step.title || step.description || step.kind);
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return Array.from(counts.entries())
+    .filter(([, count]) => count >= 2)
+    .slice(0, 6)
+    .map(([key, count]) => ({ action: key, occurrences: count }));
+}
+
+function hasNetworkContentIntent(query: string) {
+  const normalized = query.toLowerCase();
+  return [
+    "web",
+    "website",
+    "url",
+    "article",
+    "headline",
+    "content",
+    "search",
+    "crawl",
+    "scrape",
+    "extract",
+    "read",
+    "news",
+  ].some((token) => normalized.includes(token));
+}
+
+function scoreToolForPlanning(tool: PlannerTool, searchQuery: string) {
+  const toolkit = (tool.toolkitSlug || "").toLowerCase();
+  const text = `${tool.slug} ${tool.name} ${tool.description}`.toLowerCase();
+  let score = 0;
+
+  if (hasNetworkContentIntent(searchQuery)) {
+    if (toolkit === "tavily") score += 120;
+    if (toolkit === "composio_search" || toolkit === "firecrawl" || toolkit === "exa") {
+      score += 50;
+    }
+    if (
+      text.includes("search") ||
+      text.includes("extract") ||
+      text.includes("fetch") ||
+      text.includes("scrape") ||
+      text.includes("crawl") ||
+      text.includes("content")
+    ) {
+      score += 30;
+    }
+  }
+
+  return score;
+}
+
+function prioritizeToolsForPlanning(tools: PlannerTool[], searchQuery: string) {
+  return tools
+    .map((tool, index) => ({
+      tool,
+      index,
+      score: scoreToolForPlanning(tool, searchQuery),
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.tool);
 }
 
 function createLinearEdges(
@@ -636,6 +828,80 @@ export async function planGeneratedWorkflow({
   now = new Date(),
 }: PlanGeneratedWorkflowOptions): Promise<GeneratedWorkflowModel> {
   const summarySteps = buildWorkflowSteps(payload, 10);
+  const heuristicPlanningSignals = buildPlanningSignals(summarySteps);
+  const apiKey = process.env.AI_GATEWAY_API_KEY;
+  const compactRecording = buildCompactRecording(payload);
+  const fullRecording = buildFullRecordingForIntent(payload);
+
+  let intentSummary: IntentSummary | null = null;
+  let intentSummaryError: string | null = null;
+
+  if (apiKey) {
+    try {
+      const gateway = createGateway({ apiKey });
+      const plannerModel = resolveWorkflowPlannerModel();
+      const { object } = await generateObject({
+        model: gateway(plannerModel),
+        schema: intentSummarySchema,
+        system: `You are an intent summarizer for browser recordings.
+
+Your job:
+1) Read the entire event stream.
+2) Remove low-level browser mechanics noise.
+3) Produce an intent-first outline that preserves user goals and repeatable operations.
+
+Do:
+- Keep meaningful business actions (search query, open source page, extract data, write to sheet/doc).
+- Merge micro-actions into single intent steps.
+- Add repeatGroup when a repeated pattern should likely run in a loop.
+
+Do not:
+- Keep tab switching, raw "new tab", back button, popup dismissal, stop recording, or address-bar keystroke mechanics as standalone workflow steps unless they are core to the task goal.`,
+        prompt: `## Full Recording Events
+${fullRecording}
+
+## Existing Step Summary
+${JSON.stringify(summarySteps, null, 2)}`,
+        temperature: 0,
+        maxOutputTokens: 2048,
+      });
+      intentSummary = {
+        goal: object.goal,
+        cleanedSteps: object.cleanedSteps.map((step) => ({
+          title: step.title,
+          description: step.description,
+          intent: step.intent,
+          repeatGroup: normalizeLoopGroup(step.repeatGroup),
+          confidence: step.confidence,
+        })),
+        assumptions: object.assumptions,
+        droppedNoise: object.droppedNoise,
+      };
+    } catch (error) {
+      intentSummaryError =
+        error instanceof Error ? error.message : "Intent summarization failed.";
+    }
+  }
+
+  const intentSignals: PlanningSignal[] = intentSummary
+    ? intentSummary.cleanedSteps.map((step) => ({
+        kind: "Intent",
+        title: step.title,
+        description: step.description,
+        intent: step.intent,
+        target: undefined,
+        pageUrl: undefined,
+      }))
+    : [];
+  const planningSignals = intentSignals.length > 0 ? intentSignals : heuristicPlanningSignals;
+  const repeatHints = intentSummary
+    ? intentSummary.cleanedSteps
+        .filter((step) => normalizeLoopGroup(step.repeatGroup))
+        .map((step) => ({
+          action: step.title,
+          repeatGroup: normalizeLoopGroup(step.repeatGroup),
+        }))
+    : buildRepeatHints(summarySteps);
   const semanticActionCount = payload.trace?.semanticActions.length ?? 0;
   const deterministicPlanStepCount =
     payload.trace?.deterministicPlan?.steps.length ?? 0;
@@ -665,7 +931,7 @@ export async function planGeneratedWorkflow({
     };
   }
 
-  const searchQuery = summarySteps
+  const searchQuery = (planningSignals.length > 0 ? planningSignals : summarySteps)
     .map((step) => step.description)
     .join(" ")
     .slice(0, 800);
@@ -684,9 +950,6 @@ export async function planGeneratedWorkflow({
     toolSearchError =
       error instanceof Error ? error.message : "Tool search failed.";
   }
-
-  // Build compact recording for LLM context
-  const compactRecording = buildCompactRecording(payload);
 
   // Build tool catalog for LLM
   const toolCatalog = allTools.map((t, i) => {
@@ -712,8 +975,6 @@ export async function planGeneratedWorkflow({
     return entry;
   });
 
-  const apiKey = process.env.AI_GATEWAY_API_KEY;
-
   // Single LLM call to plan the entire workflow
   let plannedSteps: PlannedStep[] = [];
   let llmError: string | null = null;
@@ -735,9 +996,43 @@ Rules:
 - If multiple contiguous steps should run for each item in a list, assign a shared non-empty "loopGroup" id on those steps.
 - Use page titles and domains for context, not raw selectors.
 - For the "inputs" field, use the tool's input parameter names as keys and fill in values from the recording.
-- Only include input values you can confidently infer from the recording. Do not guess.`,
+- Only include input values you can confidently infer from the recording. Do not guess.
+
+Common action-to-tool mapping hints (do not hardcode specific actions):
+- Treat browser mechanics like "new tab", "address bar typing", "back", "highlight/select", and raw click navigation as intent context, not standalone API steps, unless a real API action exists.
+- For search intent, prioritize tools whose names/descriptions indicate query/search capability.
+- For web content retrieval intent, prioritize tools whose names/descriptions indicate fetch/scrape/extract/read-page capability.
+- If multiple tools can satisfy web search/content retrieval, prefer Tavily toolkit actions when available in the provided catalog.
+- For document writing intent, prioritize tools whose names/descriptions indicate create/update/insert text in documents.
+- For spreadsheet writing intent, prioritize tools whose names/descriptions indicate add row/update cell/create sheet/table behavior.
+- Only choose tools that actually exist in the provided catalog. If no suitable tool exists, return toolIndex -1.
+- Never emit standalone steps for tab switching, tab focus changes, browser back/forward, popup close buttons, or stop-recording actions.
+
+Output quality:
+- Prefer intent-level steps over low-level UI replay.
+- Minimize unresolved required inputs by selecting tools whose required parameters can be inferred from the recording.`,
         prompt: `## Browser Recording Events
 ${compactRecording}
+
+## Intent Summarizer Output
+${JSON.stringify(intentSummary, null, 2)}
+
+## Cleaned Intent Outline (noise removed)
+${JSON.stringify(
+  planningSignals.map((step) => ({
+    kind: step.kind,
+    title: step.title ?? null,
+    description: step.description,
+    intent: step.intent ?? null,
+    target: step.target ?? null,
+    pageUrl: step.pageUrl ?? null,
+  })),
+  null,
+  2
+)}
+
+## Repeatability Hints
+${JSON.stringify(repeatHints, null, 2)}
 
 ## Available API Tools
 ${JSON.stringify(toolCatalog, null, 2)}`,
@@ -760,8 +1055,9 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
 
   // Fallback: if LLM call failed or no tools, build nodes from summary steps
   if (plannedSteps.length === 0) {
-    plannedSteps = summarySteps.map((step) => ({
-      title: step.kind,
+    const fallbackSource = planningSignals.length > 0 ? planningSignals : summarySteps;
+    plannedSteps = fallbackSource.map((step) => ({
+      title: step.title || step.kind,
       description: step.description,
       toolIndex: -1,
       inputs: {},
@@ -897,6 +1193,10 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
 
   const reasonParts: string[] = [];
   if (loopAwareGraph.reason) reasonParts.push(loopAwareGraph.reason);
+  if (intentSummaryError) reasonParts.push(`Intent summary: ${intentSummaryError}`);
+  if (intentSummary?.assumptions.length) {
+    reasonParts.push(`Assumptions: ${intentSummary.assumptions.join(" ")}`);
+  }
   if (llmError) reasonParts.push(`LLM: ${llmError}`);
   if (toolSearchError) reasonParts.push(`Tool search: ${toolSearchError}`);
   if (hasValidationErrors) reasonParts.push(`Validation errors: ${validation.errors.join(" ")}`);
