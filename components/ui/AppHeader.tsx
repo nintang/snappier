@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { UserButton } from "@clerk/nextjs";
 import styles from "./AppHeader.module.css";
 
 type AppHeaderProps = {
@@ -42,13 +41,9 @@ export function AppHeader({ activeNav }: AppHeaderProps) {
         </nav>
       </div>
       <div className={styles.right}>
-        <UserButton
-          appearance={{
-            elements: {
-              avatarBox: { width: 34, height: 34 },
-            },
-          }}
-        />
+        <div className={styles.avatar}>
+          <span>AE</span>
+        </div>
       </div>
     </header>
   );

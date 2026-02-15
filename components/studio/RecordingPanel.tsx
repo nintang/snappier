@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Play, ChevronDown, ChevronRight } from "lucide-react";
+import { Play } from "lucide-react";
 import {
   findActiveTimestampId,
   type RecordingTimestamp,
 } from "@/lib/process-presenter";
-import type { Transcript } from "@/lib/process-store";
 import { OverflowMarquee } from "@/components/ui/OverflowMarquee";
 import styles from "./RecordingPanel.module.css";
 
@@ -14,8 +13,6 @@ type RecordingPanelProps = {
   processId: string;
   hasVideo: boolean;
   timestamps: RecordingTimestamp[];
-  transcript: Transcript | null;
-  transcriptLoading: boolean;
 };
 
 const AUTO_SCROLL_DEBOUNCE_MS = 250;
@@ -24,8 +21,6 @@ export function RecordingPanel({
   processId,
   hasVideo,
   timestamps,
-  transcript,
-  transcriptLoading,
 }: RecordingPanelProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timestampRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -35,7 +30,6 @@ export function RecordingPanel({
   });
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSeconds, setCurrentSeconds] = useState(0);
-  const [transcriptExpanded, setTranscriptExpanded] = useState(false);
 
   useEffect(() => {
     setIsPlaying(false);
@@ -134,34 +128,6 @@ export function RecordingPanel({
           )}
         </div>
       </div>
-
-      {(transcript || transcriptLoading) && (
-        <div className={styles.transcriptSection}>
-          <button
-            type="button"
-            className={styles.transcriptHeader}
-            onClick={() => setTranscriptExpanded((prev) => !prev)}
-          >
-            {transcriptExpanded ? (
-              <ChevronDown size={14} />
-            ) : (
-              <ChevronRight size={14} />
-            )}
-            <span className={styles.transcriptLabel}>TRANSCRIPT</span>
-          </button>
-          {transcriptExpanded && (
-            <div className={styles.transcriptBody}>
-              {transcriptLoading && !transcript ? (
-                <span className={styles.transcriptLoadingText}>
-                  Transcribing audio...
-                </span>
-              ) : transcript ? (
-                <p className={styles.transcriptText}>{transcript.fullText}</p>
-              ) : null}
-            </div>
-          )}
-        </div>
-      )}
 
       <div className={styles.timestamps}>
         <span className={styles.timestampsLabel}>TIMESTAMPS</span>

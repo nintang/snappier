@@ -37,6 +37,3 @@ next-env.d.ts
 
 # local recording artifacts
 .process-store/
-
-# clerk configuration (can include secrets)
-/.clerk/

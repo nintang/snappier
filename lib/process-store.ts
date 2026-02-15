@@ -1,251 +1,72 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
 
 import {
   buildDeterministicPlan,
   normalizeDeterministicPlan,
   type DeterministicPlan,
 } from "@/lib/deterministic-plan";
-import { storage } from "@/lib/storage-backend";
 import { deriveSemanticActions } from "@/lib/trace-semantics";
 
-export type TracePrimitive = string | number | boolean | null;
+// Re-export all types and utilities from process-types.ts for backward compatibility
+export type {
+  TracePrimitive,
+  TraceArea,
+  KeyClass,
+  EventAreaSource,
+  TraceEventType,
+  TraceEventBase,
+  UiClickEvent,
+  UiKeyEvent,
+  UiInputEvent,
+  UiChangeEvent,
+  UiSubmitEvent,
+  PageNavigationEvent,
+  PageVisibilityEvent,
+  PageDomSummaryEvent,
+  TabActivatedEvent,
+  TabUpdatedEvent,
+  UnknownTraceEvent,
+  TraceEvent,
+  SemanticActionKind,
+  SemanticAction,
+  SessionTraceStats,
+  SessionTraceV2,
+  ProcessActivity,
+  AiWorkflowStep,
+  ProcessAnalysisStatus,
+  ProcessAnalysisState,
+  ProcessPayload,
+  ProcessVideo,
+  ProcessVideoInput,
+  ProcessAnalysisPatch,
+} from "@/lib/process-types";
+export { isRunningAnalysisStatus } from "@/lib/process-types";
 
-export type TraceArea =
-  | "header"
-  | "sidebar"
-  | "navigation"
-  | "main"
-  | "footer"
-  | "form"
-  | "content"
-  | "unknown";
-
-export type KeyClass = "char" | "control" | "nav" | "unknown";
-export type EventAreaSource = "target" | "last_interaction" | "fallback";
-
-export type TraceEventType =
-  | "ui.click"
-  | "ui.keydown"
-  | "ui.input"
-  | "ui.change"
-  | "ui.submit"
-  | "page.navigation"
-  | "page.visibility"
-  | "page.dom_summary"
-  | "tab.activated"
-  | "tab.updated"
-  | "ui.unknown";
-
-export type TraceEventBase = {
-  eventId: string;
-  sessionId: string;
-  type: TraceEventType;
-  timestamp: string;
-  elapsedMs: number;
-  tabId: number;
-  url: string | null;
-  pageTitle: string | null;
-  area: TraceArea;
-  target: string | null;
-  selector: string | null;
-  label: string | null;
-  details: Record<string, TracePrimitive>;
-};
-
-type TraceEventCommon = Omit<TraceEventBase, "type" | "details">;
-
-export type UiClickEvent = TraceEventCommon & {
-  type: "ui.click";
-  details: {
-    button: number | null;
-    x: number | null;
-    y: number | null;
-    role: string | null;
-    isButton: boolean;
-    isLink: boolean;
-    tagName?: string | null;
-    inputType?: string | null;
-    testId?: string | null;
-    nameAttr?: string | null;
-    hasAriaLabel?: boolean;
-    hrefPath?: string | null;
-    textSnippet?: string | null;
-    isContentEditable?: boolean;
-    targetFingerprint?: string | null;
-    selectorHint?: string | null;
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type UiKeyEvent = TraceEventCommon & {
-  type: "ui.keydown";
-  details: {
-    code: string | null;
-    key?: string | null;
-    keyClass: KeyClass;
-    ctrlKey: boolean;
-    altKey: boolean;
-    shiftKey: boolean;
-    metaKey: boolean;
-    sensitive: boolean;
-    selectorHint?: string | null;
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type UiInputEvent = TraceEventCommon & {
-  type: "ui.input";
-  details: {
-    inputType: string | null;
-    valueLength: number | null;
-    value?: string | null;
-    selectionStart?: number | null;
-    selectionEnd?: number | null;
-    sensitive: boolean;
-    selectorHint?: string | null;
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type UiChangeEvent = TraceEventCommon & {
-  type: "ui.change";
-  details: {
-    valueLength: number | null;
-    value?: string | null;
-    selectionStart?: number | null;
-    selectionEnd?: number | null;
-    sensitive: boolean;
-    selectorHint?: string | null;
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type UiSubmitEvent = TraceEventCommon & {
-  type: "ui.submit";
-  details: {
-    method: string | null;
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type PageNavigationEvent = TraceEventCommon & {
-  type: "page.navigation";
-  details: {
-    fromUrl: string | null;
-    toUrl: string | null;
-    trigger: "history" | "hashchange" | "load" | "tab-update" | "initial_snapshot";
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type PageVisibilityEvent = TraceEventCommon & {
-  type: "page.visibility";
-  details: {
-    visibility: "visible" | "hidden";
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type PageDomSummaryEvent = TraceEventCommon & {
-  type: "page.dom_summary";
-  details: {
-    interactiveCount: number;
-    formCount: number;
-    headingCount: number;
-    buttonCount: number;
-    linkCount: number;
-    domSignature: string;
-    changeReason?: "signature_change" | "interactive_delta" | "heartbeat" | "post_interaction" | null;
-    areaSource?: EventAreaSource;
-  };
-};
-
-export type TabActivatedEvent = TraceEventCommon & {
-  type: "tab.activated";
-  details: {
-    windowId: number | null;
-    previousTabId: number | null;
-    source?: string | null;
-    contextConfidence?: number | null;
-  };
-};
-
-export type TabUpdatedEvent = TraceEventCommon & {
-  type: "tab.updated";
-  details: {
-    status: string | null;
-    changedUrl: string | null;
-    source?: string | null;
-    contextConfidence?: number | null;
-  };
-};
-
-export type UnknownTraceEvent = TraceEventCommon & {
-  type: "ui.unknown";
-  details: Record<string, TracePrimitive>;
-};
-
-export type TraceEvent =
-  | UiClickEvent
-  | UiKeyEvent
-  | UiInputEvent
-  | UiChangeEvent
-  | UiSubmitEvent
-  | PageNavigationEvent
-  | PageVisibilityEvent
-  | PageDomSummaryEvent
-  | TabActivatedEvent
-  | TabUpdatedEvent
-  | UnknownTraceEvent;
-
-export type SemanticActionKind =
-  | "navigate"
-  | "click_button"
-  | "click_link"
-  | "form_edit"
-  | "form_submit"
-  | "search"
-  | "open_menu"
-  | "switch_tab"
-  | "unknown";
-
-export type SemanticAction = {
-  actionId: string;
-  startMs: number;
-  endMs: number;
-  tabId: number;
-  kind: SemanticActionKind;
-  description: string;
-  confidence: number;
-  url: string | null;
-  area: string;
-  evidenceEventIds: string[];
-  confidenceReason?: string;
-  context?: {
-    targetFingerprint?: string;
-    pagePath?: string;
-  };
-};
-
-export type SessionTraceStats = {
-  tabCount: number;
-  eventCount: number;
-  navigationCount: number;
-  keyboardCount: number;
-  domSummaryCount: number;
-};
-
-export type SessionTraceV2 = {
-  version: "2.0";
-  sessionId: string;
-  startedAt: string;
-  completedAt: string;
-  rawEvents: TraceEvent[];
-  semanticActions: SemanticAction[];
-  deterministicPlan?: DeterministicPlan | null;
-  stats: SessionTraceStats;
-  videoOffsetMs?: number;
-};
+// Import types for internal use
+import type {
+  TracePrimitive,
+  TraceArea,
+  KeyClass,
+  EventAreaSource,
+  TraceEventType,
+  TraceEvent,
+  PageNavigationEvent,
+  SessionTraceV2,
+  SessionTraceStats,
+  SemanticAction,
+  SemanticActionKind,
+  ProcessActivity,
+  AiWorkflowStep,
+  ProcessAnalysisStatus,
+  ProcessAnalysisState,
+  ProcessPayload,
+  ProcessVideo,
+  ProcessVideoInput,
+  ProcessAnalysisPatch,
+} from "@/lib/process-types";
+import { isRunningAnalysisStatus } from "@/lib/process-types";
 
 type CompactActionType = "page.navigation" | "tab.activated" | "ui.click" | `keyboard.${string}`;
 
@@ -291,60 +112,9 @@ type PersistedProcessPayload = Omit<ProcessPayload, "trace"> & {
   trace: SessionTraceV3 | null;
 };
 
-export type ProcessActivity = {
-  type: string;
-  action: string;
-  timestamp: string;
-  elapsedMs: number | null;
-  area: string;
-  target: string;
-  label: string | null;
-  selector: string | null;
-  url: string | null;
-  pageTitle: string | null;
-  details: Record<string, TracePrimitive>;
-};
-
-export type AiWorkflowStep = {
-  kind: string;
-  title: string;
-  description: string;
-};
-
-export type TranscriptSegment = {
-  startMs: number;
-  endMs: number;
-  text: string;
-};
-
-export type Transcript = {
-  fullText: string;
-  segments: TranscriptSegment[];
-};
-
-export type ProcessPayload = {
-  sourceTabId: number | null;
-  startedAt: string;
-  completedAt: string;
-  note: string;
-  video: ProcessVideo | null;
-  activities: ProcessActivity[];
-  trace: SessionTraceV2 | null;
-  aiSteps: AiWorkflowStep[] | null;
-  transcript: Transcript | null;
-};
-
-export type ProcessVideo = {
-  mimeType: string;
-  fileName: string;
-  sizeBytes: number;
-};
-
-export type ProcessVideoInput = {
-  mimeType: string;
-  bytes: Uint8Array;
-};
-
+const STORE_DIR = path.join(process.cwd(), ".process-store");
+const VIDEO_DIR = path.join(STORE_DIR, "videos");
+const PROCESS_FILE_SUFFIX = ".json";
 const MAX_ACTIVITY_COUNT = 5000;
 const MAX_RAW_EVENTS = 15000;
 const MAX_SEMANTIC_ACTIONS = 2000;
@@ -352,13 +122,30 @@ const MAX_TEXT_LENGTH = 240;
 const MAX_INPUT_VALUE_LENGTH = 4000;
 const MAX_DETAILS_PER_ACTIVITY = 20;
 const CLICK_DEDUPE_WINDOW_MS = 250;
+const ANALYSIS_STATUSES: ProcessAnalysisStatus[] = [
+  "idle",
+  "queued",
+  "uploading",
+  "processing",
+  "generating",
+  "completed",
+  "failed",
+  "not_available",
+];
 
-function getProcessKey(id: string): string {
-  return `processes/${id}.json`;
+const processLocks = new Map<string, Promise<unknown>>();
+
+function getProcessFilePath(id: string) {
+  return path.join(STORE_DIR, `${id}${PROCESS_FILE_SUFFIX}`);
 }
 
-function getVideoKey(fileName: string): string {
-  return `videos/${fileName}`;
+async function ensureStoreDir() {
+  await mkdir(STORE_DIR, { recursive: true });
+}
+
+async function ensureVideoDir() {
+  await ensureStoreDir();
+  await mkdir(VIDEO_DIR, { recursive: true });
 }
 
 function extensionFromMimeType(mimeType: string) {
@@ -373,11 +160,17 @@ function getVideoFileName(id: string, mimeType: string) {
   return `${id}.${extension}`;
 }
 
+function getVideoFilePath(fileName: string) {
+  return path.join(VIDEO_DIR, path.basename(fileName));
+}
+
 async function writeProcessVideoFile(id: string, video: ProcessVideoInput): Promise<ProcessVideo> {
+  await ensureVideoDir();
   const mimeType = normalizeText(video.mimeType, "video/webm", 120);
   const bytes = Buffer.from(video.bytes);
   const fileName = getVideoFileName(id, mimeType);
-  await storage.putBinary(getVideoKey(fileName), bytes);
+  const filePath = getVideoFilePath(fileName);
+  await writeFile(filePath, bytes);
   return {
     mimeType,
     fileName,
@@ -386,41 +179,136 @@ async function writeProcessVideoFile(id: string, video: ProcessVideoInput): Prom
 }
 
 async function deleteVideoFile(fileName: string) {
-  const safeFileName = fileName.split("/").pop() || "";
+  const safeFileName = path.basename(fileName);
   if (!safeFileName) return;
-  await storage.delete(getVideoKey(safeFileName));
+  const filePath = getVideoFilePath(safeFileName);
+  try {
+    await unlink(filePath);
+  } catch {
+    // best effort cleanup
+  }
 }
 
 export async function saveProcessResult(id: string, payload: ProcessPayload) {
+  await ensureStoreDir();
+  const filePath = getProcessFilePath(id);
+  const hasAiSteps = Boolean(payload.aiSteps && payload.aiSteps.length > 0);
   const persistedPayload: PersistedProcessPayload = {
     ...payload,
     trace: payload.trace ? compactTraceForStorage(payload.trace) : null,
+    analysis: normalizeProcessAnalysisState(payload.analysis, {
+      hasVideo: Boolean(payload.video),
+      hasAiSteps,
+      fallbackTimestamp: payload.completedAt,
+    }),
   };
-  await storage.putText(getProcessKey(id), JSON.stringify(persistedPayload));
+  await writeFile(filePath, JSON.stringify(persistedPayload), "utf8");
 }
 
-export async function patchProcessAiSteps(id: string, aiSteps: AiWorkflowStep[]) {
-  try {
-    const content = await storage.getText(getProcessKey(id));
-    if (!content) return;
-    const parsed = JSON.parse(content) as Record<string, unknown>;
-    parsed.aiSteps = aiSteps;
-    await storage.putText(getProcessKey(id), JSON.stringify(parsed));
-  } catch {
-    // best effort — process may have been deleted
-  }
+export async function updateProcessResult(
+  id: string,
+  updater: (current: ProcessPayload) => ProcessPayload | Promise<ProcessPayload>
+) {
+  const previous = processLocks.get(id) ?? Promise.resolve();
+  const current = previous.then(async () => {
+    const record = await getProcessResult(id);
+    if (!record) return null;
+    const next = await updater(record);
+    await saveProcessResult(id, next);
+    return next;
+  });
+  processLocks.set(id, current.catch(() => {}));
+  return current;
 }
 
-export async function patchProcessTranscript(id: string, transcript: Transcript) {
-  try {
-    const content = await storage.getText(getProcessKey(id));
-    if (!content) return;
-    const parsed = JSON.parse(content) as Record<string, unknown>;
-    parsed.transcript = transcript;
-    await storage.putText(getProcessKey(id), JSON.stringify(parsed));
-  } catch {
-    // best effort — process may have been deleted
+function mergeProcessAnalysisState(
+  current: ProcessAnalysisState,
+  patch: ProcessAnalysisPatch,
+  options: { hasVideo: boolean; hasAiSteps: boolean }
+) {
+  const now = nowIsoTimestamp();
+  const status = patch.status ?? current.status;
+  let nextStartedAt =
+    patch.startedAt === undefined ? current.startedAt : normalizeOptionalIsoTimestamp(patch.startedAt);
+  let nextCompletedAt =
+    patch.completedAt === undefined ? current.completedAt : normalizeOptionalIsoTimestamp(patch.completedAt);
+
+  if ((isRunningAnalysisStatus(status) || status === "completed" || status === "failed") && !nextStartedAt) {
+    nextStartedAt = now;
   }
+  if (isRunningAnalysisStatus(status)) {
+    nextCompletedAt = null;
+  } else if ((status === "completed" || status === "failed") && !nextCompletedAt) {
+    nextCompletedAt = now;
+  }
+
+  const merged = {
+    ...current,
+    status,
+    progress: patch.progress === undefined ? current.progress : clampAnalysisProgress(patch.progress, current.progress),
+    message: patch.message === undefined ? current.message : normalizeNullableText(patch.message, 500),
+    error: patch.error === undefined ? current.error : normalizeNullableText(patch.error, 1000),
+    model: patch.model === undefined ? current.model : normalizeNullableText(patch.model, 180),
+    startedAt: nextStartedAt,
+    completedAt: nextCompletedAt,
+    updatedAt: normalizeOptionalIsoTimestamp(patch.updatedAt) || now,
+    attempt:
+      patch.attempt === undefined
+        ? current.attempt
+        : Math.max(0, normalizeInteger(patch.attempt, current.attempt)),
+  } satisfies ProcessAnalysisState;
+
+  return normalizeProcessAnalysisState(merged, {
+    hasVideo: options.hasVideo,
+    hasAiSteps: options.hasAiSteps,
+    fallbackTimestamp: merged.updatedAt,
+  });
+}
+
+export async function patchProcessAnalysis(id: string, patch: ProcessAnalysisPatch) {
+  return updateProcessResult(id, (current) => {
+    const hasAiSteps = Boolean(current.aiSteps && current.aiSteps.length > 0);
+    return {
+      ...current,
+      analysis: mergeProcessAnalysisState(current.analysis, patch, {
+        hasVideo: Boolean(current.video),
+        hasAiSteps,
+      }),
+    };
+  });
+}
+
+export async function patchProcessAiSteps(
+  id: string,
+  aiSteps: AiWorkflowStep[],
+  options?: { analysis?: ProcessAnalysisPatch }
+) {
+  return updateProcessResult(id, (current) => {
+    const normalizedAiSteps = normalizeAiWorkflowSteps(aiSteps);
+    const hasAiSteps = normalizedAiSteps.length > 0;
+    const defaultAnalysisPatch: ProcessAnalysisPatch = hasAiSteps
+      ? {
+          status: "completed",
+          progress: 100,
+          message: "Analysis completed.",
+          error: null,
+        }
+      : {};
+
+    const mergedAnalysisPatch = {
+      ...defaultAnalysisPatch,
+      ...(options?.analysis ?? {}),
+    };
+
+    return {
+      ...current,
+      aiSteps: hasAiSteps ? normalizedAiSteps : null,
+      analysis: mergeProcessAnalysisState(current.analysis, mergedAnalysisPatch, {
+        hasVideo: Boolean(current.video),
+        hasAiSteps,
+      }),
+    };
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -456,20 +344,135 @@ function normalizeIsoTimestamp(value: unknown, fallback: string) {
   return new Date(parsed).toISOString();
 }
 
-function normalizeTranscript(raw: Record<string, unknown>): Transcript | null {
-  const fullText = normalizeText(raw.fullText, "", 50000);
-  if (!fullText) return null;
-  const segmentsRaw = Array.isArray(raw.segments) ? raw.segments : [];
-  const segments: TranscriptSegment[] = [];
-  for (const seg of segmentsRaw) {
-    if (!isRecord(seg)) continue;
-    segments.push({
-      startMs: Math.max(0, normalizeInteger(seg.startMs, 0)),
-      endMs: Math.max(0, normalizeInteger(seg.endMs, 0)),
-      text: normalizeText(seg.text, "", 2000),
-    });
+function normalizeOptionalIsoTimestamp(value: unknown) {
+  const text = normalizeText(value, "");
+  if (!text) return null;
+  const parsed = Date.parse(text);
+  if (!Number.isFinite(parsed)) return null;
+  return new Date(parsed).toISOString();
+}
+
+function clampAnalysisProgress(value: unknown, fallback = 0) {
+  const n = normalizeFiniteNumber(value);
+  if (n === null) return Math.max(0, Math.min(100, Math.trunc(fallback)));
+  return Math.max(0, Math.min(100, Math.trunc(n)));
+}
+
+function normalizeAnalysisStatus(value: unknown): ProcessAnalysisStatus {
+  const normalized = normalizeText(value, "").toLowerCase();
+  return ANALYSIS_STATUSES.find((status) => status === normalized) ?? "idle";
+}
+
+function inferDefaultAnalysisStatus(options: { hasVideo: boolean; hasAiSteps: boolean }) {
+  if (options.hasAiSteps) return "completed" as const;
+  if (options.hasVideo) return "idle" as const;
+  return "not_available" as const;
+}
+
+function nowIsoTimestamp() {
+  return new Date().toISOString();
+}
+
+export function createDefaultProcessAnalysisState(options: {
+  hasVideo: boolean;
+  hasAiSteps: boolean;
+  timestamp?: string;
+}): ProcessAnalysisState {
+  const status = inferDefaultAnalysisStatus({
+    hasVideo: options.hasVideo,
+    hasAiSteps: options.hasAiSteps,
+  });
+  const now = normalizeOptionalIsoTimestamp(options.timestamp) || nowIsoTimestamp();
+
+  return {
+    status,
+    progress: status === "completed" ? 100 : 0,
+    message:
+      status === "not_available"
+        ? "No video available for Gemini analysis."
+        : status === "completed"
+          ? "Analysis completed."
+          : null,
+    error: null,
+    model: null,
+    startedAt: status === "completed" ? now : null,
+    completedAt: status === "completed" ? now : null,
+    updatedAt: now,
+    attempt: 0,
+  };
+}
+
+type NormalizeAnalysisOptions = {
+  hasVideo: boolean;
+  hasAiSteps: boolean;
+  fallbackTimestamp?: string;
+};
+
+export function normalizeProcessAnalysisState(
+  value: unknown,
+  options: NormalizeAnalysisOptions
+): ProcessAnalysisState {
+  const fallbackTimestamp = normalizeOptionalIsoTimestamp(options.fallbackTimestamp) || nowIsoTimestamp();
+  const defaults = createDefaultProcessAnalysisState({
+    hasVideo: options.hasVideo,
+    hasAiSteps: options.hasAiSteps,
+    timestamp: fallbackTimestamp,
+  });
+
+  if (!isRecord(value)) {
+    return defaults;
   }
-  return { fullText, segments };
+
+  const rawStatus = normalizeAnalysisStatus(value.status);
+  let status = rawStatus;
+  if (options.hasAiSteps) {
+    status = "completed";
+  } else if (!options.hasVideo && status !== "completed") {
+    status = "not_available";
+  } else if (options.hasVideo && status === "not_available") {
+    status = "idle";
+  }
+
+  let progress = clampAnalysisProgress(value.progress, defaults.progress);
+  if (status === "completed") progress = 100;
+  if (status === "not_available") progress = 0;
+
+  let startedAt = normalizeOptionalIsoTimestamp(value.startedAt);
+  let completedAt = normalizeOptionalIsoTimestamp(value.completedAt);
+
+  if (isRunningAnalysisStatus(status) && !startedAt) {
+    startedAt = fallbackTimestamp;
+  }
+  if ((status === "completed" || status === "failed") && !completedAt) {
+    completedAt = fallbackTimestamp;
+  }
+  if (isRunningAnalysisStatus(status)) {
+    completedAt = null;
+  }
+
+  const message = normalizeNullableText(value.message, 500);
+  const error = normalizeNullableText(value.error, 1000);
+  const model = normalizeNullableText(value.model, 180);
+  const updatedAt = normalizeOptionalIsoTimestamp(value.updatedAt) || fallbackTimestamp;
+  const attempt = Math.max(0, normalizeInteger(value.attempt, 0));
+
+  return {
+    status,
+    progress,
+    message:
+      message ??
+      (status === "not_available"
+        ? "No video available for Gemini analysis."
+        : status === "completed"
+          ? "Analysis completed."
+          : null),
+    error: status === "completed" ? null : error,
+    model,
+    startedAt,
+    completedAt,
+    updatedAt,
+    attempt,
+  };
 }
 
 function normalizeTabId(value: unknown, fallback: number) {
@@ -499,6 +502,75 @@ function normalizeTracePrimitive(value: unknown): TracePrimitive {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "boolean" || value === null) return value;
   return null;
+}
+
+function normalizeAiStepMillis(value: unknown) {
+  const n = normalizeFiniteNumber(value);
+  if (n === null) return undefined;
+  return Math.max(0, Math.trunc(n));
+}
+
+function normalizeAiStepConfidence(value: unknown) {
+  const n = normalizeFiniteNumber(value);
+  if (n === null) return undefined;
+  return Math.max(0, Math.min(1, n));
+}
+
+function normalizeAiStepUrl(value: unknown) {
+  const text = normalizeNullableText(value, 2000);
+  if (!text) return undefined;
+
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeAiWorkflowStep(value: unknown): AiWorkflowStep | null {
+  if (!isRecord(value)) return null;
+
+  const kind = normalizeNullableText(value.kind, 80);
+  const title = normalizeNullableText(value.title, 200);
+  const description = normalizeNullableText(value.description, 500);
+  if (!kind || !title || !description) return null;
+
+  const startMs = normalizeAiStepMillis(value.startMs);
+  const rawEndMs = normalizeAiStepMillis(value.endMs);
+  const endMs =
+    startMs !== undefined && rawEndMs !== undefined
+      ? Math.max(startMs, rawEndMs)
+      : rawEndMs;
+
+  return {
+    kind,
+    title,
+    description,
+    startMs,
+    endMs,
+    confidence: normalizeAiStepConfidence(value.confidence),
+    pageUrl: normalizeAiStepUrl(value.pageUrl),
+    intent: normalizeNullableText(value.intent, 400) ?? undefined,
+    uiAction: normalizeNullableText(value.uiAction, 240) ?? undefined,
+    target: normalizeNullableText(value.target, 600) ?? undefined,
+    evidence: normalizeNullableText(value.evidence, 1000) ?? undefined,
+  };
+}
+
+export function normalizeAiWorkflowSteps(input: unknown): AiWorkflowStep[] {
+  if (!Array.isArray(input)) return [];
+
+  const normalized: AiWorkflowStep[] = [];
+  for (let index = 0; index < input.length; index += 1) {
+    const step = normalizeAiWorkflowStep(input[index]);
+    if (!step) continue;
+    normalized.push(step);
+    if (normalized.length >= 200) break;
+  }
+
+  return normalized;
 }
 
 function normalizeDetails(details: unknown, maxEntries = MAX_DETAILS_PER_ACTIVITY) {
@@ -1358,13 +1430,13 @@ function normalizeVideoRef(video: unknown): ProcessVideo | null {
   const sizeRaw = normalizeFiniteNumber(video.sizeBytes);
   const sizeBytes = sizeRaw === null ? null : Math.max(0, Math.trunc(sizeRaw));
   if (!mimeType || !fileName || sizeBytes === null) return null;
-  return { mimeType, fileName: (fileName.split("/").pop() || fileName), sizeBytes };
+  return { mimeType, fileName: path.basename(fileName), sizeBytes };
 }
 
 export async function getProcessResult(id: string) {
+  const filePath = getProcessFilePath(id);
   try {
-    const content = await storage.getText(getProcessKey(id));
-    if (!content) return null;
+    const content = await readFile(filePath, "utf8");
     const parsed = JSON.parse(content) as Partial<ProcessPayload>;
 
     const sourceTabIdRaw = normalizeFiniteNumber(parsed.sourceTabId);
@@ -1420,23 +1492,13 @@ export async function getProcessResult(id: string) {
     const startedAt = trace?.startedAt ?? startedAtInput;
     const completedAt = trace?.completedAt ?? completedAtInput;
 
-    const aiStepsRaw = Array.isArray((parsed as Record<string, unknown>).aiSteps)
-      ? ((parsed as Record<string, unknown>).aiSteps as unknown[])
-      : null;
-    const aiSteps = aiStepsRaw
-      ? (aiStepsRaw.filter(
-          (s): s is AiWorkflowStep =>
-            isRecord(s) &&
-            typeof (s as Record<string, unknown>).kind === "string" &&
-            typeof (s as Record<string, unknown>).title === "string" &&
-            typeof (s as Record<string, unknown>).description === "string"
-        ) as AiWorkflowStep[])
-      : null;
-
-    const transcriptRaw = isRecord((parsed as Record<string, unknown>).transcript)
-      ? ((parsed as Record<string, unknown>).transcript as Record<string, unknown>)
-      : null;
-    const transcript = transcriptRaw ? normalizeTranscript(transcriptRaw) : null;
+    const parsedRecord = parsed as Record<string, unknown>;
+    const aiSteps = normalizeAiWorkflowSteps(parsedRecord.aiSteps);
+    const analysis = normalizeProcessAnalysisState(parsedRecord.analysis, {
+      hasVideo: Boolean(video),
+      hasAiSteps: aiSteps.length > 0,
+      fallbackTimestamp: completedAt,
+    });
 
     const normalizedPayload = {
       sourceTabId,
@@ -1446,11 +1508,13 @@ export async function getProcessResult(id: string) {
       video,
       activities,
       trace: trace ?? null,
-      aiSteps: aiSteps && aiSteps.length > 0 ? aiSteps : null,
-      transcript,
+      aiSteps: aiSteps.length > 0 ? aiSteps : null,
+      analysis,
     } satisfies ProcessPayload;
     const migratedLegacyTrace = Boolean(trace && (!traceWasCompact || !traceHadDeterministicPlan));
-    if (migratedLegacyVideo || migratedLegacyTrace) {
+    const rawAnalysis = isRecord(parsedRecord.analysis) ? parsedRecord.analysis : null;
+    const migratedAnalysis = !rawAnalysis || JSON.stringify(rawAnalysis) !== JSON.stringify(analysis);
+    if (migratedLegacyVideo || migratedLegacyTrace || migratedAnalysis) {
       await saveProcessResult(id, normalizedPayload);
     }
     return normalizedPayload;
@@ -1462,14 +1526,20 @@ export async function getProcessResult(id: string) {
 export async function listProcessResults(limit = 50) {
   const normalizedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50;
 
-  const keys = await storage.list("processes/");
-  const ids = keys
-    .filter((key) => key.endsWith(".json"))
-    .map((key) => key.slice("processes/".length, -".json".length))
+  let entries: Awaited<ReturnType<typeof readdir>>;
+  try {
+    entries = await readdir(STORE_DIR, { withFileTypes: true });
+  } catch {
+    return [] as Array<{ id: string; payload: ProcessPayload }>;
+  }
+
+  const ids = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(PROCESS_FILE_SUFFIX))
+    .map((entry) => entry.name.slice(0, -PROCESS_FILE_SUFFIX.length))
     .filter(Boolean);
 
   const records = await Promise.all(
-    ids.map(async (id: string) => {
+    ids.map(async (id) => {
       const payload = await getProcessResult(id);
       if (!payload) return null;
       return { id, payload };
@@ -1489,7 +1559,12 @@ export async function saveProcessVideo(id: string, video: ProcessVideoInput | nu
     if (current.video?.fileName) {
       await deleteVideoFile(current.video.fileName);
     }
-    await saveProcessResult(id, { ...current, video: null });
+    const nextAnalysis = normalizeProcessAnalysisState(current.analysis, {
+      hasVideo: false,
+      hasAiSteps: Boolean(current.aiSteps?.length),
+      fallbackTimestamp: nowIsoTimestamp(),
+    });
+    await saveProcessResult(id, { ...current, video: null, analysis: nextAnalysis });
     return true;
   }
   const nextVideo = await writeProcessVideoFile(id, {
@@ -1499,7 +1574,12 @@ export async function saveProcessVideo(id: string, video: ProcessVideoInput | nu
   if (current.video?.fileName && current.video.fileName !== nextVideo.fileName) {
     await deleteVideoFile(current.video.fileName);
   }
-  await saveProcessResult(id, { ...current, video: nextVideo });
+  const nextAnalysis = normalizeProcessAnalysisState(current.analysis, {
+    hasVideo: true,
+    hasAiSteps: Boolean(current.aiSteps?.length),
+    fallbackTimestamp: nowIsoTimestamp(),
+  });
+  await saveProcessResult(id, { ...current, video: nextVideo, analysis: nextAnalysis });
   return true;
 }
 
@@ -1511,8 +1591,9 @@ export async function deleteProcessResult(id: string) {
     await deleteVideoFile(existing.video.fileName);
   }
 
+  const filePath = getProcessFilePath(id);
   try {
-    await storage.delete(getProcessKey(id));
+    await unlink(filePath);
     return true;
   } catch {
     return false;
@@ -1522,9 +1603,9 @@ export async function deleteProcessResult(id: string) {
 export async function getProcessVideoData(id: string) {
   const payload = await getProcessResult(id);
   if (!payload?.video) return null;
+  const filePath = getVideoFilePath(payload.video.fileName);
   try {
-    const bytes = await storage.getBinary(getVideoKey(payload.video.fileName));
-    if (!bytes) return null;
+    const bytes = await readFile(filePath);
     return {
       mimeType: payload.video.mimeType || "video/webm",
       bytes,

@@ -123,39 +123,39 @@ describe("workflow planner: LinkedIn to Sheets real-world fixture", () => {
         },
       })
       .mockResolvedValueOnce({
-        object: {
-          steps: [
-            {
-              title: "Find LinkedIn prospects",
-              description: 'Search LinkedIn people for "growth marketer new york".',
-              toolIndex: 0,
-              inputs: {
-                query: "growth marketer new york",
-              },
+      object: {
+        steps: [
+          {
+            title: "Find LinkedIn prospects",
+            description: 'Search LinkedIn people for "growth marketer new york".',
+            toolIndex: 0,
+            inputs: {
+              query: "growth marketer new york",
             },
-            {
-              title: "Extract profile details",
-              description: 'Get "name", "headline", and "profile_url" for each prospect.',
-              toolIndex: 1,
-              loopGroup: "prospects",
-              inputs: {
-                profile_url: "{{item.profile_url}}",
-              },
+          },
+          {
+            title: "Extract profile details",
+            description: 'Get "name", "headline", and "profile_url" for each prospect.',
+            toolIndex: 1,
+            loopGroup: "prospects",
+            inputs: {
+              profile_url: "{{item.profile_url}}",
             },
-            {
-              title: "Append lead to sheet",
-              description: 'Add each lead to Google Sheet "Prospects".',
-              toolIndex: 2,
-              loopGroup: "prospects",
-              inputs: {
-                spreadsheet_id: "1abcProspectsSheet",
-                sheet_name: "Prospects",
-                values: ["{{item.name}}", "{{item.headline}}", "{{item.profile_url}}"],
-              },
+          },
+          {
+            title: "Append lead to sheet",
+            description: 'Add each lead to Google Sheet "Prospects".',
+            toolIndex: 2,
+            loopGroup: "prospects",
+            inputs: {
+              spreadsheet_id: "1abcProspectsSheet",
+              sheet_name: "Prospects",
+              values: ["{{item.name}}", "{{item.headline}}", "{{item.profile_url}}"],
             },
-          ],
-        },
-      });
+          },
+        ],
+      },
+    });
   });
 
   afterEach(() => {

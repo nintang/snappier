@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { ClerkProvider } from "@clerk/nextjs";
 import { Fraunces, Manrope } from "next/font/google";
 import "./globals.css";
 
@@ -18,18 +17,16 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "Workflow Studio",
-  description: "Record, automate, and replay browser workflows",
+  title: "Snappier",
+  description: "Record, automate, and replay browser workflows — snappier than Zapier",
 };
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <ClerkProvider>
-      <html lang="en" className={`${fraunces.variable} ${manrope.variable}`}>
-        <body>{children}</body>
-      </html>
-    </ClerkProvider>
+    <html lang="en" className={`${fraunces.variable} ${manrope.variable}`}>
+      <body>{children}</body>
+    </html>
   );
 }
