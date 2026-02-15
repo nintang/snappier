@@ -3,38 +3,23 @@
 import { useState, useEffect, useRef, useCallback, type ChangeEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Sparkles, Video, Square } from "lucide-react";
+import { motion } from "framer-motion";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Mic,
+  Sparkles,
+  Video,
+  Square,
+  ExternalLink,
+  Upload,
+} from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
 import { ConnectedApps } from "./ConnectedApps";
-import { WorkflowCard } from "./WorkflowCard";
-import { RecordingItem } from "./RecordingItem";
 import {
   getBestMimeType,
-  buildTrace,
-  toLegacyActivities,
-  createSessionId,
-  type RawEvent,
 } from "@/lib/recording";
-import { formatDuration, formatRelativeTime } from "@/lib/process-presenter";
 import styles from "./Dashboard.module.css";
-
-const WORKFLOW_CARD_PRESETS = [
-  {
-    icon: "file-text" as const,
-    iconColor: "#E86A33",
-    iconBg: "#FFF3EC",
-  },
-  {
-    icon: "users" as const,
-    iconColor: "#3B82F6",
-    iconBg: "#EFF6FF",
-  },
-  {
-    icon: "message-square" as const,
-    iconColor: "#8B5CF6",
-    iconBg: "#F5F3FF",
-  },
-];
 
 type RecordingState = "idle" | "starting" | "recording" | "stopping" | "uploading";
 
@@ -51,98 +36,21 @@ type ProcessListResponse = {
   processes?: ProcessSummary[];
 };
 
-type ExampleProcessResponse = {
-  processId?: string;
-  generated?: boolean;
-  error?: string;
-};
-
-function getRecordingStatusUI(status: ProcessSummary["status"]) {
-  if (status === "failed") {
-    return { metaLabel: "Upload failed", metaColor: "#DC2626", statusColor: "#DC2626" };
-  }
-  if (status === "cancelled") {
-    return { metaLabel: "Incomplete", metaColor: "#78716C", statusColor: "#D6D3D1" };
-  }
-  return { metaLabel: "Ready", metaColor: undefined, statusColor: "#10B981" };
-}
-
-function getWorkflowCardPreset(index: number) {
-  return WORKFLOW_CARD_PRESETS[index % WORKFLOW_CARD_PRESETS.length];
-}
-
-function sendExtensionMessage(
-  extId: string,
-  message: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const chromeRuntime = (globalThis as any).chrome?.runtime;
-      if (!chromeRuntime?.sendMessage) {
-        reject(new Error("Chrome extension API not available"));
-        return;
-      }
-      chromeRuntime.sendMessage(extId, message, (response: Record<string, unknown>) => {
-        if (chromeRuntime.lastError) {
-          reject(new Error(chromeRuntime.lastError.message));
-          return;
-        }
-        resolve(response || {});
-      });
-    } catch (err) {
-      reject(err);
-    }
-  });
-}
-
-const EXT_ID_STORAGE_KEY = "snappier.extId";
-
 export function Dashboard() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const sourceTabId = searchParams.get("tabId");
-
-  // Resolve extId: prefer URL param, fall back to sessionStorage.
-  // The extension's announce.js content script auto-redirects /start to include
-  // ?extId=... if missing, so the URL param is the primary discovery mechanism.
-  const extId = (() => {
-    const fromUrl = searchParams.get("extId");
-    if (fromUrl) {
-      try { sessionStorage.setItem(EXT_ID_STORAGE_KEY, fromUrl); } catch { /* ignore */ }
-      return fromUrl;
-    }
-    try { return sessionStorage.getItem(EXT_ID_STORAGE_KEY); } catch { return null; }
-  })();
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
-  const [extensionAvailable, setExtensionAvailable] = useState<boolean | null>(null);
   const [statusText, setStatusText] = useState("");
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
   const [recentRecordings, setRecentRecordings] = useState<ProcessSummary[]>([]);
-  const [examplePending, setExamplePending] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const startedAtRef = useRef<string | null>(null);
-  const eventCaptureRef = useRef<{
-    started: boolean;
-    ok: boolean;
-    tabsTracked: number;
-    warning: string | null;
-  } | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Check if extension is available on mount
-  useEffect(() => {
-    if (!extId) {
-      setExtensionAvailable(false);
-      return;
-    }
-    sendExtensionMessage(extId, { action: "ping" })
-      .then((res) => setExtensionAvailable(Boolean(res?.ok)))
-      .catch(() => setExtensionAvailable(false));
-  }, [extId]);
+  const carouselTrackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let canceled = false;
@@ -215,38 +123,15 @@ export function Dashboard() {
 
     const completedAt = new Date().toISOString();
 
-    // Collect events from extension — attempt even if start reported failure,
-    // because the extension may have started capture via the popup path.
-    let rawEvents: RawEvent[] = [];
-    let sessionId = createSessionId();
-    if (extId) {
-      try {
-        const res = await sendExtensionMessage(extId, { action: "stopEventCapture" });
-        if (Array.isArray(res.rawEvents)) rawEvents = res.rawEvents as RawEvent[];
-        if (typeof res.sessionId === "string") sessionId = res.sessionId;
-      } catch (err) {
-        console.warn("[Dashboard] Failed to collect events from extension:", err);
-      }
-    }
-
     setRecordingState("uploading");
-    if (rawEvents.length > 0) {
-      setStatusText(`Uploading recording and ${rawEvents.length} trace events...`);
-    } else {
-      setStatusText("Uploading recording...");
-    }
-
-    const trace = buildTrace(rawEvents, sessionId, startedAtRef.current || completedAt, completedAt);
-    const legacyActivities = toLegacyActivities(rawEvents);
+    setStatusText("Uploading recording for AI analysis...");
 
     const formData = new FormData();
     formData.append("sourceTabId", sourceTabId || "");
     formData.append("startedAt", startedAtRef.current || completedAt);
     formData.append("completedAt", completedAt);
-    formData.append("note", "Browser recording completed from extension");
+    formData.append("note", "Browser recording captured from dashboard");
     formData.append("video", videoBlob, "browser-recording.webm");
-    formData.append("trace", JSON.stringify(trace));
-    formData.append("activities", JSON.stringify(legacyActivities));
 
     try {
       const response = await fetch("/api/process/complete", {
@@ -269,9 +154,8 @@ export function Dashboard() {
     recorderRef.current = null;
     chunksRef.current = [];
     startedAtRef.current = null;
-    eventCaptureRef.current = null;
     setResolution(null);
-  }, [extId, sourceTabId, router, stopStreamTracks]);
+  }, [sourceTabId, router, stopStreamTracks]);
 
   // Keep stopRecordingRef in sync
   stopRecordingRef.current = stopRecording;
@@ -321,16 +205,20 @@ export function Dashboard() {
     [uploadRecordingFile]
   );
 
-  const startRecording = useCallback(async () => {
+  const startRecording = useCallback(async (requireAudio = false) => {
     if (recordingState !== "idle") return;
     setRecordingState("starting");
-    setStatusText("Choose what to record (tab/window/screen) in the picker...");
+    setStatusText(
+      requireAudio
+        ? "Choose what to record and enable audio in the picker..."
+        : "Choose what to record (tab/window/screen) in the picker..."
+    );
 
-    let stream: MediaStream;
+    let displayStream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
+      displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 30, max: 30 } },
-        audio: true,
+        audio: requireAudio,
       });
     } catch {
       setStatusText("Recording was cancelled or permission was denied.");
@@ -338,37 +226,35 @@ export function Dashboard() {
       return;
     }
 
+    let stream = displayStream;
+    let usingMicrophoneFallback = false;
+    if (requireAudio && stream.getAudioTracks().length === 0) {
+      try {
+        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const [micTrack] = micStream.getAudioTracks();
+        if (micTrack) {
+          stream = new MediaStream([...displayStream.getVideoTracks(), micTrack]);
+          usingMicrophoneFallback = true;
+        }
+      } catch {
+        // Keep going so we can show a specific "no audio captured" message below.
+      }
+    }
+
+    if (requireAudio && stream.getAudioTracks().length === 0) {
+      for (const track of displayStream.getTracks()) {
+        track.stop();
+      }
+      setStatusText(
+        "No audio source was captured. Enable tab audio or allow microphone access, then try again."
+      );
+      setRecordingState("idle");
+      return;
+    }
+
     streamRef.current = stream;
     chunksRef.current = [];
     startedAtRef.current = new Date().toISOString();
-
-    // Start event capture via extension — attempt even if initial ping failed,
-    // the extension may have become available after mount.
-    let eventResult = {
-      started: false,
-      ok: false,
-      tabsTracked: 0,
-      warning: null as string | null,
-    };
-    if (extId) {
-      try {
-        const res = await sendExtensionMessage(extId, {
-          action: "startEventCapture",
-          startedAt: startedAtRef.current,
-        });
-        eventResult = {
-          started: true,
-          ok: Boolean(res.ok),
-          tabsTracked: Number(res.tabsTracked) || 0,
-          warning: typeof res.warning === "string" ? res.warning : null,
-        };
-        // Update availability state if extension responded
-        if (!extensionAvailable) setExtensionAvailable(true);
-      } catch (err) {
-        console.warn("[Dashboard] Failed to start event capture via extension:", err);
-      }
-    }
-    eventCaptureRef.current = eventResult;
 
     const [videoTrack] = stream.getVideoTracks();
     const settings = videoTrack?.getSettings();
@@ -405,189 +291,227 @@ export function Dashboard() {
     recorder.start(1000);
     setRecordingState("recording");
 
-    const captureStatus = eventResult.started
-      ? eventResult.tabsTracked > 0
-        ? ` Activity tracking on across ${eventResult.tabsTracked} tab(s).`
-        : " Activity tracking is waiting for a capturable tab."
-      : " Activity tracking is off.";
-
-    const warningSuffix = eventResult.warning ? ` ${eventResult.warning}` : "";
     if (settings?.width && settings?.height) {
-      setStatusText(`Recording at ${settings.width}×${settings.height}.${captureStatus}${warningSuffix}`);
+      setStatusText(
+        requireAudio
+          ? `Recording at ${settings.width}×${settings.height} with audio${usingMicrophoneFallback ? " (microphone)" : ""}.`
+          : `Recording at ${settings.width}×${settings.height}.`
+      );
     } else {
-      setStatusText(`Recording...${captureStatus}${warningSuffix}`);
+      setStatusText(
+        requireAudio
+          ? `Recording with audio${usingMicrophoneFallback ? " (microphone)" : ""}...`
+          : "Recording..."
+      );
     }
-  }, [recordingState, extId, extensionAvailable, stopStreamTracks]);
+  }, [recordingState, stopStreamTracks]);
 
   const isRecording = recordingState === "recording";
   const isBusy = recordingState !== "idle";
-  const controlsBusy = isBusy || examplePending;
 
-  const launchSimulatedExample = useCallback(async () => {
-    if (controlsBusy) return;
-
-    setExamplePending(true);
-    setStatusText("Creating simulated recording and generating workflow...");
-
-    try {
-      const response = await fetch("/api/process/example", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ generateWorkflow: true }),
-      });
-      const body = (await response.json()) as ExampleProcessResponse;
-
-      if (!response.ok) {
-        throw new Error(body.error || `Example generation failed (${response.status})`);
-      }
-
-      if (!body.processId) {
-        throw new Error("Example generation returned no process ID.");
-      }
-
-      setStatusText("Example ready. Opening generated workflow...");
-      router.push(`/studio/${encodeURIComponent(body.processId)}?mode=generated`);
-    } catch (error) {
-      setStatusText(
-        error instanceof Error ? error.message : "Failed to create simulated example."
-      );
-    } finally {
-      setExamplePending(false);
-    }
-  }, [controlsBusy, router]);
+  const scrollCarousel = useCallback((direction: "prev" | "next") => {
+    const track = carouselTrackRef.current;
+    if (!track) return;
+    const scrollAmount = Math.max(track.clientWidth / 3, 260);
+    track.scrollBy({
+      left: direction === "next" ? scrollAmount : -scrollAmount,
+      behavior: "smooth",
+    });
+  }, []);
 
   return (
     <div className={styles.page}>
-      <AppHeader activeNav="start" extensionConnected={extensionAvailable} />
+      <AppHeader activeNav="start" />
 
       <div className={styles.main}>
-        <section className={styles.hero}>
-          {isRecording ? (
-            <>
-              <div className={styles.recordingIndicator}>
-                <span className={styles.recordingDot} />
-                <span>Recording in progress</span>
-              </div>
-              <h1 className={styles.heroTitle}>
-                {resolution
-                  ? `Recording at ${resolution.width}×${resolution.height}`
-                  : "Recording..."}
-              </h1>
-              <p className={styles.heroSub}>{statusText}</p>
-              <div className={styles.ctaRow}>
-                <button className={styles.ctaStop} onClick={stopRecording}>
-                  <Square size={14} fill="white" />
-                  <span>Stop Recording</span>
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className={styles.heroLabel}>
-                <Sparkles size={14} />
-                <span>AI-Powered Capture</span>
-              </div>
-              <h1 className={styles.heroTitle}>What would you like to automate?</h1>
-              <p className={styles.heroSub}>
-                {recordingState === "uploading" || recordingState === "stopping"
-                  ? statusText
-                  : "Record a workflow in your browser or upload a recording to get started."}
-              </p>
-              <div className={styles.ctaRow}>
-                <button
-                  className={styles.ctaPrimary}
-                  onClick={startRecording}
-                  disabled={controlsBusy}
+        <div className={styles.topContent}>
+          <motion.section
+            className={styles.hero}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {isRecording ? (
+              <>
+                <div className={styles.recordingIndicator}>
+                  <span className={styles.recordingDot} />
+                  <span>Recording in progress</span>
+                </div>
+                <h1 className={styles.heroTitle}>
+                  {resolution
+                    ? `Recording at ${resolution.width}×${resolution.height}`
+                    : "Recording..."}
+                </h1>
+                <p className={styles.heroSub}>{statusText}</p>
+                <div className={styles.ctaRow}>
+                  <button className={styles.ctaStop} onClick={stopRecording}>
+                    <Square size={14} fill="white" />
+                    <span>Stop Recording</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <motion.div
+                  className={styles.heroLabel}
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: 0.1, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <Video size={15} />
-                  <span>
-                    {extensionAvailable === false && !isBusy
-                      ? "Record Screen"
-                      : "Record Session"}
-                  </span>
-                </button>
-                <button
-                  className={styles.ctaSecondary}
-                  onClick={launchSimulatedExample}
-                  disabled={controlsBusy}
+                  <Sparkles size={14} />
+                  <span>AI-Powered Capture</span>
+                </motion.div>
+                <motion.h1
+                  className={styles.heroTitle}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.2, duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <Sparkles size={15} />
-                  <span>{examplePending ? "Preparing Example..." : "Try Example"}</span>
-                </button>
-                <Link href="/video-understanding-demo" className={styles.ctaSecondary}>
-                  <span>Video Understanding Demo</span>
-                </Link>
+                  What would you like to automate?
+                </motion.h1>
+                <motion.p
+                  className={styles.heroSub}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: 0.3, duration: 0.5 }}
+                >
+                  {recordingState === "uploading" || recordingState === "stopping"
+                    ? statusText
+                    : "Record a workflow in your browser or upload a recording to get started."}
+                </motion.p>
+                <motion.div
+                  className={styles.ctaRow}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.4, duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <button
+                    className={styles.ctaPrimary}
+                    onClick={() => {
+                      void startRecording(false);
+                    }}
+                    disabled={isBusy}
+                  >
+                    <Video size={15} />
+                    <span>Record Session</span>
+                  </button>
+                  <button
+                    className={styles.ctaSecondary}
+                    onClick={() => {
+                      void startRecording(true);
+                    }}
+                    disabled={isBusy}
+                  >
+                    <Mic size={15} />
+                    <span>Record with Audio</span>
+                  </button>
+                  <button
+                    className={styles.ctaSecondary}
+                    onClick={() => uploadInputRef.current?.click()}
+                    disabled={isBusy}
+                  >
+                    <Upload size={15} />
+                    <span>Upload Video</span>
+                  </button>
+                </motion.div>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="video/*"
+                  hidden
+                  onChange={handleUploadInputChange}
+                />
+                {statusText && (
+                  <p className={styles.statusText}>{statusText}</p>
+                )}
+              </>
+            )}
+          </motion.section>
+
+          {recentRecordings.length > 0 && (
+            <motion.section
+              className={styles.content}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.5, duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <div className={styles.carouselSection}>
+                <div className={styles.sectionHeader}>
+                  <h2 className={styles.sectionTitle}>Workflow Examples</h2>
+                  <div className={styles.sectionActions}>
+                    <Link href="/runs" className={styles.viewAll}>
+                      View all
+                    </Link>
+                    <div className={styles.carouselControls}>
+                      <button
+                        type="button"
+                        className={styles.carouselControl}
+                        onClick={() => {
+                          scrollCarousel("prev");
+                        }}
+                        aria-label="Scroll to previous workflow recording"
+                      >
+                        <ChevronLeft size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.carouselControl}
+                        onClick={() => {
+                          scrollCarousel("next");
+                        }}
+                        aria-label="Scroll to next workflow recording"
+                      >
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className={styles.carouselTrack} ref={carouselTrackRef}>
+                  {recentRecordings.map((recording, index) => (
+                    <motion.div
+                      key={recording.id}
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      whileHover={{
+                        y: -4,
+                        transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                      }}
+                      transition={{
+                        delay: 0.6 + index * 0.08,
+                        duration: 0.5,
+                        ease: [0.22, 1, 0.36, 1]
+                      }}
+                      style={{ display: 'contents' }}
+                    >
+                      <Link
+                        href={`/studio/${encodeURIComponent(recording.id)}`}
+                        className={styles.workflowRecordingCard}
+                      >
+                        <div className={styles.workflowRecordingVideoWrap}>
+                          <video
+                            className={styles.workflowRecordingVideo}
+                            src={`/api/process/${encodeURIComponent(recording.id)}/video`}
+                            controls
+                            preload="metadata"
+                            playsInline
+                            aria-label={`${recording.workflow} recording preview`}
+                          />
+                        </div>
+                        <div className={styles.workflowRecordingBody}>
+                          <h3 className={styles.workflowRecordingTitle}>{recording.workflow}</h3>
+                          <p className={styles.workflowRecordingSubtitle}>Example recording</p>
+                        </div>
+                        <div className={styles.workflowRecordingIcon}>
+                          <ExternalLink size={16} />
+                        </div>
+                      </Link>
+                    </motion.div>
+                  ))}
+                </div>
               </div>
-              <input
-                ref={uploadInputRef}
-                type="file"
-                accept="video/*"
-                hidden
-                onChange={handleUploadInputChange}
-              />
-              {statusText && (
-                <p className={styles.statusText}>{statusText}</p>
-              )}
-            </>
+            </motion.section>
           )}
-        </section>
-
-        {recentRecordings.length > 0 && (
-          <section className={styles.content}>
-            <div className={styles.workflowsSection}>
-              <div className={styles.sectionHeader}>
-                <h2 className={styles.sectionTitle}>Recent Workflows</h2>
-                <Link href="/runs" className={styles.viewAll}>
-                  View all
-                </Link>
-              </div>
-              <div className={styles.workflowGrid}>
-                {recentRecordings.slice(0, 3).map((recording, index) => {
-                  const preset = getWorkflowCardPreset(index);
-                  return (
-                    <WorkflowCard
-                      key={recording.id}
-                      id={recording.id}
-                      name={recording.workflow}
-                      description={`Source: ${recording.source}`}
-                      icon={preset.icon}
-                      iconColor={preset.iconColor}
-                      iconBg={preset.iconBg}
-                      status={recording.status === "succeeded" ? "active" : "draft"}
-                      time={formatRelativeTime(recording.completedAt)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className={styles.recordingsSection}>
-              <div className={styles.sectionHeader}>
-                <h2 className={styles.sectionTitle}>Recent Recordings</h2>
-                <Link href="/runs" className={styles.viewAll}>
-                  View all
-                </Link>
-              </div>
-              <div className={styles.recordingsList}>
-                {recentRecordings.slice(0, 3).map((recording) => {
-                  const statusUI = getRecordingStatusUI(recording.status);
-                  const duration = formatDuration(recording.startedAt, recording.completedAt);
-                  return (
-                    <RecordingItem
-                      key={recording.id}
-                      id={recording.id}
-                      name={`${recording.workflow}.webm`}
-                      meta={`${duration} · ${statusUI.metaLabel}`}
-                      metaColor={statusUI.metaColor}
-                      statusColor={statusUI.statusColor}
-                      href={`/recording-complete?processId=${encodeURIComponent(recording.id)}`}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-        )}
+        </div>
 
         <ConnectedApps />
       </div>

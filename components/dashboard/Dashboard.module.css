@@ -13,18 +13,30 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  justify-content: space-between;
+}
+
+/* ── Top content wrapper (hero + workflow examples) ── */
+.topContent {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  justify-content: space-between;
+  padding-top: 20px;
 }
 
 /* ── Hero ── */
 .hero {
-  flex: 1;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 24px 24px 32px;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 120px 24px 32px;
   min-height: 0;
 }
 
@@ -179,27 +191,18 @@
   transform: none;
 }
 
-/* ── Content (pinned to bottom) ── */
+/* ── Content (workflow examples) ── */
 .content {
-  display: flex;
-  gap: 32px;
-  padding: 0 24px 28px;
-  flex-shrink: 0;
+  display: block;
+  padding: 0 24px 0;
+  flex: 0 0 auto;
   max-width: 920px;
   width: 100%;
   margin: 0 auto;
+  overflow: hidden;
 }
 
-.workflowsSection {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.recordingsSection {
-  width: 320px;
-  flex-shrink: 0;
+.carouselSection {
   display: flex;
   flex-direction: column;
 }
@@ -208,7 +211,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--color-stone-200);
 }
@@ -222,6 +225,12 @@
   letter-spacing: -0.005em;
 }
 
+.sectionActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .viewAll {
   font-size: 12.5px;
   font-weight: 500;
@@ -233,32 +242,134 @@
   color: var(--color-stone-600);
 }
 
-.workflowGrid {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.carouselControls {
+  display: inline-flex;
+  gap: 6px;
 }
 
-.recordingsList {
+.carouselControl {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--color-stone-200);
+  background: #fff;
+  color: var(--color-stone-500);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.carouselControl:hover {
+  border-color: var(--color-stone-400);
+  color: var(--color-stone-700);
+}
+
+.carouselTrack {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: 0;
+  padding: 0 0 6px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.carouselTrack::-webkit-scrollbar {
+  display: none;
+}
+
+.workflowRecordingCard {
+  flex: 0 0 calc((100% - 32px) / 3);
+  min-width: 265px;
+  max-width: 340px;
+  scroll-snap-align: start;
+  border-radius: 10px;
+  border: 1px solid var(--color-stone-200);
+  background: linear-gradient(180deg, #fff 0%, #fdfcfb 100%);
+  box-shadow: 0 8px 26px rgba(28, 25, 23, 0.05);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  position: relative;
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+  cursor: pointer;
+}
+
+.workflowRecordingCard:hover {
+  border-color: #ea580c;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.15), 0 8px 26px rgba(28, 25, 23, 0.1);
+}
+
+.workflowRecordingCard:hover .workflowRecordingIcon {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.workflowRecordingTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-stone-900);
+  line-height: 1.25;
+}
+
+.workflowRecordingVideoWrap {
+  width: 100%;
+  background: #111;
+}
+
+.workflowRecordingVideo {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: block;
+  object-fit: cover;
+  background: #111;
+}
+
+.workflowRecordingBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 12px 14px;
+}
+
+.workflowRecordingSubtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-stone-500);
+}
+
+.workflowRecordingIcon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.8);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(234, 88, 12, 0.95);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.4);
 }
 
 /* ── Panel entrance motion (Recent Workflows + Recent Recordings) ── */
-.workflowsSection,
-.recordingsSection {
-  opacity: 0;
-  transform: translateY(16px);
-  animation: fadeUpIn 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.workflowsSection {
-  animation-delay: 60ms;
-}
-
-.recordingsSection {
-  animation-delay: 130ms;
+.carouselSection {
+  opacity: 1;
+  transform: none;
+  animation: none;
 }
 
 @keyframes fadeUpIn {
@@ -410,35 +521,45 @@
 /* ── Responsive ── */
 @media (max-width: 860px) {
   .content {
-    flex-direction: column;
-    padding: 0 20px 24px;
-    gap: 24px;
-  }
-
-  .recordingsSection {
-    width: 100%;
+    padding: 0 20px 18px;
   }
 
   .hero {
-    padding: 24px 20px 20px;
+    padding: 22px 20px 18px;
   }
 
   .heroTitle {
     font-size: 26px;
   }
 
-  .main {
-    overflow-y: auto;
+  .sectionActions {
+    gap: 8px;
   }
 
-  .hero {
-    flex: 0;
+  .carouselControl {
+    width: 28px;
+    height: 28px;
+  }
+
+  .workflowRecordingCard {
+    flex-basis: calc((100% - 16px) / 2);
+    min-width: 250px;
+  }
+}
+
+@media (max-width: 620px) {
+  .carouselControls {
+    display: none;
+  }
+
+  .workflowRecordingCard {
+    flex-basis: 88%;
+    min-width: 88%;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workflowsSection,
-  .recordingsSection {
+  .carouselSection {
     opacity: 1;
     transform: none;
     animation: none;
