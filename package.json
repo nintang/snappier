@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@ai-sdk/gateway": "^3.0.46",
+    "@clerk/nextjs": "^6.37.4",
     "@composio/core": "^0.6.3",
     "@composio/vercel": "^0.6.3",
     "@xyflow/react": "^12.10.0",
@@ -20,14 +21,14 @@
     "lucide-react": "^0.564.0",
     "next": "15.5.12",
     "openai": "^6.22.0",
-    "react": "19.0.0",
-    "react-dom": "19.0.0",
+    "react": "^19.0.4",
+    "react-dom": "^19.0.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/node": "22.10.2",
-    "@types/react": "19.0.2",
-    "@types/react-dom": "19.0.2",
+    "@types/react": "^19.0.4",
+    "@types/react-dom": "^19.0.4",
     "eslint": "8.57.1",
     "eslint-config-next": "15.5.12",
     "typescript": "5.7.2",

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ClerkProvider } from "@clerk/nextjs";
 import { Fraunces, Manrope } from "next/font/google";
 import "./globals.css";
 
@@ -25,8 +26,10 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${fraunces.variable} ${manrope.variable}`}>
-      <body>{children}</body>
-    </html>
+    <ClerkProvider>
+      <html lang="en" className={`${fraunces.variable} ${manrope.variable}`}>
+        <body>{children}</body>
+      </html>
+    </ClerkProvider>
   );
 }
