@@ -1,3 +1,4 @@
+import { deleteGeneratedWorkflowDraft } from "@/lib/generated-workflow-store";
 import { deleteProcessResult, getProcessResult, patchProcessAiSteps } from "@/lib/process-store";
 import { summarizeWorkflow } from "@/lib/workflow-summarizer";
 import { NextResponse } from "next/server";
@@ -38,6 +39,8 @@ export async function DELETE(_: Request, context: Params) {
   if (!deleted) {
     return NextResponse.json({ error: "Process not found" }, { status: 404 });
   }
+
+  await deleteGeneratedWorkflowDraft(id);
 
   return NextResponse.json({ ok: true });
 }

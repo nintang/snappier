@@ -10,7 +10,24 @@ This folder tracks the migration from a single "AI Generated Workflow" view to t
 - Phase 1 is implemented in UI:
   - Renamed current panel to **AI Action Summary**.
   - Added mode buttons: **Action Summary** and **Generated Workflow**.
-  - Added a generated-workflow timeline/graph view backed by deterministic plan steps (code-derived).
+  - Action Summary is timeline-only.
+  - Generated Workflow is graph-only and empty in studio until render integration.
+- Phase 2 is implemented:
+  - Added formal split data contracts (`actionSummary`, `generatedWorkflow`).
+  - Added `GET /api/process/[id]/workflow-model`.
+- Phase 3 is implemented:
+  - Added Composio-based planner and default variable inference.
+  - Added generated workflow draft persistence.
+  - Added `POST /api/process/[id]/workflow-model` to generate drafts.
+- Phase 4 is implemented:
+  - Generated mode now calls workflow-model API and renders generated nodes/edges in React Flow.
+  - Generated mode remains empty until user clicks `Generate Flow`.
+- Added simulated recording test path:
+  - `POST /api/process/example` seeds a code-contract recording payload (Gmail -> Slack -> Notion).
+  - `POST /api/process/example` with `{ "generateWorkflow": true }` also runs the workflow planner and saves generated draft.
+  - Dashboard button `Try Simulated Example` creates example + opens generated graph view.
+- Added test fixture for recorder output contract:
+  - `lib/__tests__/fixtures/recorded-screen-output.fixture.ts`
 - Remaining phases are planned and pending confirmation.
 
 ## Files In This Folder
@@ -26,6 +43,18 @@ This folder tracks the migration from a single "AI Generated Workflow" view to t
 2. Find the next phase marked `Pending`.
 3. Open `docs/workflow-migration/CHANGELOG.md` for latest implementation history.
 4. Continue with one phase at a time and request confirmation before moving forward.
+
+## Simulated Example Run
+
+UI path:
+1. Open `/start`.
+2. Click `Try Simulated Example`.
+3. Studio opens at `/studio/<processId>?mode=generated`.
+4. Toggle to `Action Summary` to inspect timeline steps.
+
+API path:
+1. `POST /api/process/example` with `{ "generateWorkflow": true }`.
+2. Use returned `processId` and call `GET /api/process/{id}/workflow-model`.
 
 ## Collaboration Rule
 

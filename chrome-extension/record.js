@@ -1,6 +1,12 @@
 const params = new URLSearchParams(window.location.search);
 const sourceTabId = Number(params.get("tabId"));
 const SUPPORTED_PROTOCOLS = new Set(["http:", "https:"]);
+const APP_ORIGIN_CANDIDATES = [
+  "http://localhost:3000",
+  "http://localhost:3001",
+  "http://localhost:3002",
+];
+const APP_ORIGIN_STORAGE_KEY = "snappier.appOrigin";
 
 const statusEl = document.getElementById("status");
 const indicatorEl = document.getElementById("indicator");
@@ -22,6 +28,54 @@ let updatedTabListener = null;
 let sessionMetaEvents = [];
 let sessionMetaEventSeq = 0;
 let sessionStartedAtMs = 0;
+
+function isLocalhostOrigin(origin) {
+  if (typeof origin !== "string" || !origin) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname === "localhost" && parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+async function canReachAppOrigin(origin) {
+  if (!isLocalhostOrigin(origin)) return false;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1000);
+    const response = await fetch(`${origin}/api/process?limit=1`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveAppOrigin() {
+  const fromParam = params.get("appOrigin");
+  if (fromParam && isLocalhostOrigin(fromParam) && (await canReachAppOrigin(fromParam))) {
+    localStorage.setItem(APP_ORIGIN_STORAGE_KEY, fromParam);
+    return fromParam;
+  }
+
+  const cached = localStorage.getItem(APP_ORIGIN_STORAGE_KEY);
+  if (cached && isLocalhostOrigin(cached) && (await canReachAppOrigin(cached))) {
+    return cached;
+  }
+
+  for (const origin of APP_ORIGIN_CANDIDATES) {
+    if (await canReachAppOrigin(origin)) {
+      localStorage.setItem(APP_ORIGIN_STORAGE_KEY, origin);
+      return origin;
+    }
+  }
+
+  return APP_ORIGIN_CANDIDATES[0];
+}
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -517,7 +571,8 @@ async function stopRecording() {
   }
 
   try {
-    const response = await fetch("http://localhost:3000/api/process/complete", {
+    const appOrigin = await resolveAppOrigin();
+    const response = await fetch(`${appOrigin}/api/process/complete`, {
       method: "POST",
       body: formData,
     });
@@ -530,7 +585,7 @@ async function stopRecording() {
 
     setStatus("Done. Opening completion page...");
     chrome.tabs.create({
-      url: `http://localhost:3000/process-completed?processId=${encodeURIComponent(processId)}`,
+      url: `${appOrigin}/process-completed?processId=${encodeURIComponent(processId)}`,
     });
   } catch (error) {
     setStatus(error instanceof Error ? error.message : "Failed to upload recording.");

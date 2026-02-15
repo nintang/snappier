@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "description": "Record, automate, and replay browser workflows — snappier than Zapier",
   "permissions": ["tabs", "activeTab", "scripting"],
-  "host_permissions": ["http://localhost:3000/*", "http://*/*", "https://*/*"],
+  "host_permissions": ["http://localhost/*", "http://*/*", "https://*/*"],
   "externally_connectable": {
-    "matches": ["http://localhost:3000/*"]
+    "matches": ["http://localhost/*"]
   },
   "background": {
     "service_worker": "background.js"

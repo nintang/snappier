@@ -15,10 +15,19 @@
   width: 32px;
   height: 32px;
   border-radius: var(--radius-md);
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.logoImage {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  display: block;
 }
 
 .info {

@@ -2,6 +2,10 @@
 
 This document summarizes recording output structures from source code.
 
+Reference fixture:
+- `lib/__tests__/fixtures/recorded-screen-output.fixture.ts`
+- `lib/example-recording.ts` (simulated end-to-end scenario fixture used by `/api/process/example`)
+
 ## 1. Process Payload
 
 Defined in `lib/process-store.ts`:
@@ -94,3 +98,27 @@ From `lib/process-presenter.ts`:
 
 New in Phase 1:
 - `buildGeneratedWorkflowSteps(payload)` maps deterministic plan steps for the Generated Workflow view.
+
+## 6. Workflow Model API (Phase 2 + 3)
+
+Endpoint: `GET /api/process/[id]/workflow-model`
+
+Returns:
+- `processId`
+- `workflowName`
+- `startedAt`, `completedAt`
+- `actionSummary`
+  - `source`: `ai_steps | semantic_actions | activities`
+  - `steps`
+  - `timestamps`
+- `generatedWorkflow`
+  - `version`, `engine`, `status`, `generatedAt`
+  - `nodes`, `edges`, `variables`, `unresolvedVariables`
+  - `metadata` (reason + counts + tool candidates)
+
+Generation endpoint: `POST /api/process/[id]/workflow-model`
+
+Behavior:
+- Runs planner (`lib/workflow-planner.ts`) using Composio tool search + defaults inference.
+- Persists result to `.process-store/generated-workflows/<processId>.json`.
+- Returns same split workflow model with updated `generatedWorkflow`.

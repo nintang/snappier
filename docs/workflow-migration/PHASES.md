@@ -39,7 +39,7 @@ Implemented:
 
 ---
 
-## Phase 3: Composio Tool Search + Variable Defaults (Pending)
+## Phase 3: Composio Tool Search + Variable Defaults (Completed)
 
 Goal: Build generated workflow candidates by mapping semantic actions to Composio tools and default inputs.
 
@@ -58,9 +58,19 @@ Acceptance criteria:
   - defaults filled where possible
   - unresolved variables flagged
 
+Implemented:
+- Added planner service `lib/workflow-planner.ts`.
+- Planner uses Composio tool search with lazy-loading and fallbacks.
+- Added default inference from tool schema + recording context.
+- Added generated workflow draft persistence in `lib/generated-workflow-store.ts`.
+- Added generation endpoint behavior:
+  - `POST /api/process/[id]/workflow-model` generates + saves draft
+  - `GET /api/process/[id]/workflow-model` returns saved generated workflow when available
+- Added tests in `lib/__tests__/workflow-planner.test.ts`.
+
 ---
 
-## Phase 4: React Flow Rendering for Generated Workflow (Pending)
+## Phase 4: React Flow Rendering for Generated Workflow (Completed)
 
 Goal: Render actual generated tool workflow graph in studio.
 
@@ -71,6 +81,37 @@ Scope:
 
 Acceptance criteria:
 - Generated workflow mode renders composio/tool-level graph (not summary actions).
+
+Implemented:
+- Studio now loads generated workflow model from `GET /api/process/[id]/workflow-model`.
+- Added `Generate Flow` action in generated mode, calling `POST /api/process/[id]/workflow-model`.
+- Generated mode graph renders planner `nodes` + `edges` via `WorkflowGraph` edge override support.
+- Generated mode still displays an empty graph state before generation.
+
+---
+
+## Phase 4.5: Simulated Recording Harness (Completed)
+
+Goal: Validate planner/generation without relying on real user recordings.
+
+Scope:
+- Add a code-contract simulated recording payload that mirrors extension output structure.
+- Add an API entry point to seed a process from the simulated payload.
+- Allow optional auto-generation of the workflow draft on seed.
+- Add a dashboard action to open this example directly in generated workflow mode.
+
+Acceptance criteria:
+- Team can click one button and see:
+  - Action summary timeline from simulated recording actions.
+  - Generated workflow graph from planner output.
+- No dependency on a real screen/video recording.
+
+Implemented:
+- Added simulated payload builder in `lib/example-recording.ts`.
+- Added endpoint `POST /api/process/example`.
+- Endpoint supports `generateWorkflow: true` to immediately create generated draft.
+- Added dashboard CTA `Try Simulated Example`.
+- Added URL mode support in studio (`?mode=generated`) for deep-linking.
 
 ---
 

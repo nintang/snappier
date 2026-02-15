@@ -13,6 +13,12 @@ type StepsPanelProps = {
   onSelectStep: (id: string) => void;
   onUpdateStep?: (id: string, patch: { description?: string; kind?: string; enabled?: boolean }) => void;
   aiLoading?: boolean;
+  generatedStatus?: "not_configured" | "draft" | "ready";
+  generatedNodeCount?: number;
+  generatedUnresolvedCount?: number;
+  onGenerateWorkflow?: () => void;
+  generatePending?: boolean;
+  generatedError?: string | null;
 };
 
 export function StepsPanel({
@@ -23,9 +29,17 @@ export function StepsPanel({
   onSelectStep,
   onUpdateStep,
   aiLoading,
+  generatedStatus = "not_configured",
+  generatedNodeCount = 0,
+  generatedUnresolvedCount = 0,
+  onGenerateWorkflow,
+  generatePending = false,
+  generatedError,
 }: StepsPanelProps) {
   const title = panelMode === "summary" ? "AI Action Summary" : "Generated Workflow";
   const emptyState = "No actions captured yet for this recording.";
+  const generatedStatusLabel =
+    generatedStatus === "ready" ? "Ready" : generatedStatus === "draft" ? "Draft" : "Not configured";
 
   return (
     <div className={panelMode === "generated" ? styles.panelCollapsed : styles.panel}>
@@ -38,7 +52,9 @@ export function StepsPanel({
               Analyzing...
             </span>
           ) : (
-            <span className={styles.stepCount}>{steps.length} steps</span>
+            <span className={styles.stepCount}>
+              {panelMode === "summary" ? steps.length : generatedNodeCount} steps
+            </span>
           )}
         </div>
         <div className={styles.headerRight}>
@@ -58,11 +74,22 @@ export function StepsPanel({
               Generated Workflow
             </button>
           </div>
+          {panelMode === "summary" && (
+            <button
+              className={styles.generateBtn}
+              type="button"
+              onClick={onGenerateWorkflow}
+              disabled={aiLoading || generatePending || steps.length === 0 || !onGenerateWorkflow}
+            >
+              {generatePending ? "Generating..." : "Generate Workflow"}
+            </button>
+          )}
         </div>
       </div>
 
       {panelMode === "summary" && (
         <div className={styles.stepsList}>
+          {generatedError && <span className={styles.generatedError}>{generatedError}</span>}
           {aiLoading && (
             <div className={styles.aiLoadingState}>
               <Loader2 size={20} className={styles.spinner} />
@@ -87,6 +114,21 @@ export function StepsPanel({
             <Plus size={16} />
             <span>Add step</span>
           </button>
+        </div>
+      )}
+
+      {panelMode === "generated" && (
+        <div className={styles.generatedPanel}>
+          <div className={styles.generatedMeta}>
+            <span className={styles.generatedStatus}>Status: {generatedStatusLabel}</span>
+            {generatedUnresolvedCount > 0 && (
+              <span className={styles.generatedWarning}>
+                {generatedUnresolvedCount} unresolved input
+                {generatedUnresolvedCount === 1 ? "" : "s"}
+              </span>
+            )}
+          </div>
+          {generatedError && <span className={styles.generatedError}>{generatedError}</span>}
         </div>
       )}
     </div>

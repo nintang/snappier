@@ -120,3 +120,18 @@ export function buildWorkflowViewModel(processId: string, payload: ProcessPayloa
     generatedWorkflow: buildGeneratedWorkflowModel(payload),
   };
 }
+
+export function buildWorkflowViewModelWithGenerated(
+  processId: string,
+  payload: ProcessPayload,
+  generatedWorkflow: GeneratedWorkflowModel
+): WorkflowViewModel {
+  return {
+    processId,
+    workflowName: inferWorkflowName(payload, `Workflow ${processId.slice(0, 8)}`),
+    startedAt: payload.startedAt,
+    completedAt: payload.completedAt,
+    actionSummary: buildActionSummaryModel(payload),
+    generatedWorkflow,
+  };
+}

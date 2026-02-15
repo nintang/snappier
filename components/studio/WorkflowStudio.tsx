@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
 import { StudioHeader } from "../ui/StudioHeader";
 import { RecordingPanel } from "./RecordingPanel";
@@ -9,6 +9,7 @@ import { StepsPanel } from "./StepsPanel";
 import { VariableDrawer } from "./VariableDrawer";
 import dynamic from "next/dynamic";
 import type { ProcessPayload } from "@/lib/process-store";
+import type { GeneratedWorkflowModel, WorkflowViewModel } from "@/lib/workflow-model";
 import {
   buildRecordingTimestamps,
   buildWorkflowSteps,
@@ -29,6 +30,7 @@ export type StepData = {
   id: WorkflowStep["id"];
   kind: WorkflowStep["kind"];
   description: WorkflowStep["description"];
+  toolId?: string | null;
   enabled: WorkflowStep["enabled"];
   startMs: WorkflowStep["startMs"];
   endMs: WorkflowStep["endMs"];
@@ -82,6 +84,7 @@ function parseConnectionMap(raw: string | null) {
 
 export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [processData, setProcessData] = useState<ProcessPayload | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -92,8 +95,20 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [openedSessionUrl, setOpenedSessionUrl] = useState<string | null>(null);
   const [connections, setConnections] = useState<Record<string, boolean>>({});
   const [panelMode, setPanelMode] = useState<StudioPanelMode>("summary");
+  const [generatedWorkflow, setGeneratedWorkflow] = useState<GeneratedWorkflowModel | null>(null);
+  const [generatedLoading, setGeneratedLoading] = useState(true);
+  const [generatedError, setGeneratedError] = useState<string | null>(null);
+  const [generatePending, setGeneratePending] = useState(false);
+  const [generatedActiveStepId, setGeneratedActiveStepId] = useState("");
 
   const [aiStepsLoading, setAiStepsLoading] = useState(false);
+
+  useEffect(() => {
+    const mode = searchParams.get("mode");
+    if (mode === "generated" || mode === "summary") {
+      setPanelMode(mode);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     let canceled = false;
@@ -101,6 +116,9 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     const loadProcess = async () => {
       setLoadState("loading");
       setLoadError(null);
+      setGeneratedLoading(true);
+      setGeneratedError(null);
+      setGeneratedWorkflow(null);
 
       try {
         const response = await fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
@@ -119,12 +137,37 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         if (!payload.aiSteps || payload.aiSteps.length === 0) {
           setAiStepsLoading(true);
         }
+
+        try {
+          const workflowModelResponse = await fetch(
+            `/api/process/${encodeURIComponent(workflowId)}/workflow-model`,
+            {
+              cache: "no-store",
+            }
+          );
+          if (!workflowModelResponse.ok) {
+            throw new Error(`Failed to load generated workflow (${workflowModelResponse.status})`);
+          }
+          const workflowModel = (await workflowModelResponse.json()) as WorkflowViewModel;
+          if (canceled) return;
+          setGeneratedWorkflow(workflowModel.generatedWorkflow);
+        } catch (error) {
+          if (canceled) return;
+          setGeneratedError(
+            error instanceof Error ? error.message : "Unable to load generated workflow."
+          );
+        } finally {
+          if (!canceled) {
+            setGeneratedLoading(false);
+          }
+        }
       } catch (error) {
         if (canceled) return;
         setLoadState("error");
         setLoadError(
           error instanceof Error ? error.message : "Unable to load workflow recording."
         );
+        setGeneratedLoading(false);
       }
     };
 
@@ -183,8 +226,39 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
 
   const draft = useWorkflowDraft(workflowId, serverSteps, serverTitle);
   const { steps: summarySteps, title, activeStepId } = draft;
-  const activeSteps = panelMode === "summary" ? summarySteps : [];
-  const activeStep = panelMode === "summary" ? activeStepId : "";
+  const generatedSteps = useMemo<StepData[]>(() => {
+    return (generatedWorkflow?.nodes ?? []).map((node, index) => ({
+      id: node.id,
+      kind: node.title || node.toolId || "Action",
+      description: node.description || node.actionId || "Generated tool step",
+      toolId: node.toolId,
+      enabled: true,
+      startMs: index * 1000,
+      endMs: index * 1000 + 1000,
+    }));
+  }, [generatedWorkflow]);
+  const generatedEdges = useMemo(() => {
+    return (generatedWorkflow?.edges ?? []).map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      label: edge.label,
+    }));
+  }, [generatedWorkflow]);
+
+  useEffect(() => {
+    if (generatedSteps.length === 0) {
+      setGeneratedActiveStepId("");
+      return;
+    }
+
+    if (!generatedSteps.some((step) => step.id === generatedActiveStepId)) {
+      setGeneratedActiveStepId(generatedSteps[0].id);
+    }
+  }, [generatedSteps, generatedActiveStepId]);
+
+  const activeSteps = panelMode === "summary" ? summarySteps : generatedSteps;
+  const activeStep = panelMode === "summary" ? activeStepId : generatedActiveStepId;
 
   const tools = useMemo(() => {
     if (!processData) return [];
@@ -343,6 +417,53 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     setRunStatusText("Workflow export downloaded.");
   };
 
+  const handleGenerateWorkflow = async () => {
+    if (generatePending) return;
+
+    setGeneratePending(true);
+    setGeneratedError(null);
+    setRunStatusText("Generating workflow draft from recorded actions...");
+
+    try {
+      const response = await fetch(
+        `/api/process/${encodeURIComponent(workflowId)}/workflow-model`,
+        {
+          method: "POST",
+        }
+      );
+      const body = (await response.json().catch(() => null)) as
+        | WorkflowViewModel
+        | { error?: string }
+        | null;
+
+      if (!response.ok) {
+        const errorMessage =
+          body && "error" in body && typeof body.error === "string"
+            ? body.error
+            : `Generation failed (${response.status})`;
+        throw new Error(errorMessage);
+      }
+
+      const model = body as WorkflowViewModel;
+      setGeneratedWorkflow(model.generatedWorkflow);
+      setPanelMode("generated");
+      setRunStatusText(
+        model.generatedWorkflow.status === "ready"
+          ? "Generated workflow is ready."
+          : model.generatedWorkflow.status === "draft"
+            ? "Generated workflow created with unresolved inputs."
+            : "No generated workflow could be produced yet."
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to generate workflow.";
+      setGeneratedError(message);
+      setRunStatusText(message);
+    } finally {
+      setGeneratePending(false);
+    }
+  };
+
   if (loadState === "loading") {
     return (
       <div className={styles.page}>
@@ -425,10 +546,29 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
             onSelectStep={draft.setActiveStepId}
             onUpdateStep={draft.updateStep}
             aiLoading={aiStepsLoading}
+            generatedStatus={generatedWorkflow?.status ?? "not_configured"}
+            generatedNodeCount={generatedSteps.length}
+            generatedUnresolvedCount={generatedWorkflow?.unresolvedVariables.length ?? 0}
+            onGenerateWorkflow={handleGenerateWorkflow}
+            generatePending={generatePending}
+            generatedError={generatedError}
           />
           {panelMode === "generated" && (
             <div className={styles.graphContainer}>
-              <WorkflowGraph steps={[]} workflowId={`${workflowId}:generated-empty`} />
+              {generatedLoading ? (
+                <div className={styles.generatedGraphState}>Loading generated workflow...</div>
+              ) : generatedSteps.length === 0 ? (
+                <div className={styles.generatedGraphState}>
+                  No generated workflow yet. Generate it from the{" "}
+                  <strong>Action Summary</strong> tab.
+                </div>
+              ) : (
+                <WorkflowGraph
+                  steps={generatedSteps}
+                  workflowId={`${workflowId}:generated`}
+                  graphEdges={generatedEdges}
+                />
+              )}
             </div>
           )}
         </div>

@@ -22,6 +22,12 @@ import type { StepData } from "./WorkflowStudio";
 type WorkflowGraphProps = {
   steps: StepData[];
   workflowId: string;
+  graphEdges?: Array<{
+    id: string;
+    source: string;
+    target: string;
+    label?: string;
+  }>;
 };
 
 function getStorageKey(workflowId: string) {
@@ -52,11 +58,24 @@ function buildNodes(steps: StepData[], saved: Record<string, { x: number; y: num
     id: step.id,
     type: "workflowNode",
     position: saved[step.id] ?? { x: 200, y: i * 120 + 20 },
-    data: { kind: step.kind, description: step.description, index: i },
+    data: { kind: step.kind, description: step.description, index: i, toolId: step.toolId ?? null },
   }));
 }
 
-function buildEdges(steps: StepData[]): Edge[] {
+function buildEdges(
+  steps: StepData[],
+  graphEdges?: Array<{ id: string; source: string; target: string; label?: string }>
+): Edge[] {
+  if (Array.isArray(graphEdges) && graphEdges.length > 0) {
+    return graphEdges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      label: edge.label,
+      style: { stroke: "#D6D3D1", strokeWidth: 2 },
+    }));
+  }
+
   return steps.slice(1).map((step, i) => ({
     id: `e-${steps[i].id}-${step.id}`,
     source: steps[i].id,
@@ -90,12 +109,12 @@ function ResetButton({ onReset }: { onReset: () => void }) {
   );
 }
 
-export function WorkflowGraph({ steps, workflowId }: WorkflowGraphProps) {
+export function WorkflowGraph({ steps, workflowId, graphEdges }: WorkflowGraphProps) {
   const savedPositions = useRef(loadPositions(workflowId));
   const [nodes, setNodes, onNodesChange] = useNodesState(
     buildNodes(steps, savedPositions.current)
   );
-  const [edges, setEdges] = useEdgesState(buildEdges(steps));
+  const [edges, setEdges] = useEdgesState(buildEdges(steps, graphEdges));
 
   // Sync nodes/edges when steps change (new steps added, etc.)
   const prevStepIds = useRef<string>("");
@@ -112,8 +131,8 @@ export function WorkflowGraph({ steps, workflowId }: WorkflowGraphProps) {
     const merged = { ...savedPositions.current, ...currentPositions };
 
     setNodes(buildNodes(steps, merged));
-    setEdges(buildEdges(steps));
-  }, [steps]); // eslint-disable-line react-hooks/exhaustive-deps
+    setEdges(buildEdges(steps, graphEdges));
+  }, [steps, graphEdges]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist positions on drag end
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

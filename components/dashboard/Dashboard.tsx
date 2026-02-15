@@ -50,6 +50,12 @@ type ProcessListResponse = {
   processes?: ProcessSummary[];
 };
 
+type ExampleProcessResponse = {
+  processId?: string;
+  generated?: boolean;
+  error?: string;
+};
+
 function getRecordingStatusUI(status: ProcessSummary["status"]) {
   if (status === "failed") {
     return { metaLabel: "Upload failed", metaColor: "#DC2626", statusColor: "#DC2626" };
@@ -113,6 +119,7 @@ export function Dashboard() {
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
   const [recentRecordings, setRecentRecordings] = useState<ProcessSummary[]>([]);
   const [recordingsError, setRecordingsError] = useState<string | null>(null);
+  const [examplePending, setExamplePending] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -415,6 +422,40 @@ export function Dashboard() {
 
   const isRecording = recordingState === "recording";
   const isBusy = recordingState !== "idle";
+  const controlsBusy = isBusy || examplePending;
+
+  const launchSimulatedExample = useCallback(async () => {
+    if (controlsBusy) return;
+
+    setExamplePending(true);
+    setStatusText("Creating simulated recording and generating workflow...");
+
+    try {
+      const response = await fetch("/api/process/example", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ generateWorkflow: true }),
+      });
+      const body = (await response.json()) as ExampleProcessResponse;
+
+      if (!response.ok) {
+        throw new Error(body.error || `Example generation failed (${response.status})`);
+      }
+
+      if (!body.processId) {
+        throw new Error("Example generation returned no process ID.");
+      }
+
+      setStatusText("Example ready. Opening generated workflow...");
+      router.push(`/studio/${encodeURIComponent(body.processId)}?mode=generated`);
+    } catch (error) {
+      setStatusText(
+        error instanceof Error ? error.message : "Failed to create simulated example."
+      );
+    } finally {
+      setExamplePending(false);
+    }
+  }, [controlsBusy, router]);
 
   return (
     <div className={styles.page}>
@@ -457,7 +498,7 @@ export function Dashboard() {
                 <button
                   className={styles.ctaPrimary}
                   onClick={startRecording}
-                  disabled={isBusy}
+                  disabled={controlsBusy}
                 >
                   <Video size={15} />
                   <span>
@@ -468,11 +509,19 @@ export function Dashboard() {
                 </button>
                 <button
                   className={styles.ctaSecondary}
-                  disabled={isBusy}
+                  disabled={controlsBusy}
                   onClick={() => uploadInputRef.current?.click()}
                 >
                   <Upload size={15} />
                   <span>Upload Recording</span>
+                </button>
+                <button
+                  className={styles.ctaSecondary}
+                  onClick={launchSimulatedExample}
+                  disabled={controlsBusy}
+                >
+                  <Sparkles size={15} />
+                  <span>{examplePending ? "Preparing Example..." : "Try Simulated Example"}</span>
                 </button>
               </div>
               <input

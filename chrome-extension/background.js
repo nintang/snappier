@@ -1,5 +1,11 @@
 const SUPPORTED_PROTOCOLS = new Set(["http:", "https:"]);
 const EVENT_RECORDER_FLUSH = "TREEHACKS_EVENT_RECORDER_FLUSH";
+const APP_ORIGIN_CANDIDATES = [
+  "http://localhost:3000",
+  "http://localhost:3001",
+  "http://localhost:3002",
+];
+let cachedAppOrigin = APP_ORIGIN_CANDIDATES[0];
 
 // ── Event capture state ──────────────────────────────────────────────
 let isEventCaptureRunning = false;
@@ -105,6 +111,68 @@ function appendBufferedEvents(sessionId, events) {
   sessionBufferedEvents.set(sessionId, buffered);
   sessionBufferedEventIds.set(sessionId, seenIds);
   return appended;
+}
+
+function isLocalhostOrigin(origin) {
+  if (typeof origin !== "string" || !origin) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname === "localhost" && parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+async function canReachAppOrigin(origin) {
+  if (!isLocalhostOrigin(origin)) return false;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1000);
+    const response = await fetch(`${origin}/api/process?limit=1`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function setCachedAppOrigin(origin) {
+  if (isLocalhostOrigin(origin)) {
+    cachedAppOrigin = origin;
+  }
+}
+
+async function resolveAppOrigin() {
+  if (await canReachAppOrigin(cachedAppOrigin)) {
+    return cachedAppOrigin;
+  }
+
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) {
+    if (!tab?.url) continue;
+    try {
+      const origin = new URL(tab.url).origin;
+      if (!isLocalhostOrigin(origin)) continue;
+      if (await canReachAppOrigin(origin)) {
+        setCachedAppOrigin(origin);
+        return origin;
+      }
+    } catch {
+      // ignore malformed tab URLs
+    }
+  }
+
+  for (const origin of APP_ORIGIN_CANDIDATES) {
+    if (await canReachAppOrigin(origin)) {
+      setCachedAppOrigin(origin);
+      return origin;
+    }
+  }
+
+  return APP_ORIGIN_CANDIDATES[0];
 }
 
 // ── Content script injection ─────────────────────────────────────────
@@ -307,13 +375,22 @@ async function stopWindowEventCapture() {
 chrome.action.onClicked.addListener(async (tab) => {
   const tabId = typeof tab.id === "number" ? tab.id : "";
   const extId = chrome.runtime.id;
-  const url = `http://localhost:3000/start?tabId=${tabId}&extId=${extId}`;
+  const appOrigin = await resolveAppOrigin();
+  const url = `${appOrigin}/start?tabId=${tabId}&extId=${extId}`;
   await chrome.tabs.create({ url, active: true });
 });
 
 // ── Message bridge for web app ───────────────────────────────────────
 
-chrome.runtime.onMessageExternal.addListener((request, _sender, sendResponse) => {
+chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
+  if (sender?.url) {
+    try {
+      setCachedAppOrigin(new URL(sender.url).origin);
+    } catch {
+      // ignore malformed sender URLs
+    }
+  }
+
   if (!request || typeof request.action !== "string") {
     sendResponse({ ok: false, error: "Invalid message" });
     return true;

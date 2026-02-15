@@ -187,3 +187,56 @@
 .spinner {
   animation: spin 1s linear infinite;
 }
+
+.generatedPanel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0 12px;
+}
+
+.generatedMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.generatedStatus {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-stone-600);
+}
+
+.generatedWarning {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-orange);
+  background: var(--color-warning-bg);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+}
+
+.generateBtn {
+  padding: 7px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-stone-300);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-stone-700);
+  background: var(--color-bg-white);
+  transition: all 0.15s;
+}
+
+.generateBtn:hover {
+  background: var(--color-stone-100);
+}
+
+.generateBtn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.generatedError {
+  font-size: 12px;
+  color: var(--color-error);
+}
