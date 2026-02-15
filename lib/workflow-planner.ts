@@ -7,7 +7,10 @@ import {
 } from "@/lib/process-presenter";
 import { deriveToolkitSlugsFromUrls, detectToolsForProcess } from "@/lib/tools";
 import type { ProcessPayload, ProcessActivity } from "@/lib/process-store";
-import type { GeneratedWorkflowModel } from "@/lib/workflow-model";
+import {
+  validateGeneratedWorkflowModel,
+  type GeneratedWorkflowModel,
+} from "@/lib/workflow-model";
 
 type PlannerTool = {
   slug: string;
@@ -32,6 +35,14 @@ type PlanGeneratedWorkflowOptions = {
     searchQuery: string;
   }) => Promise<PlannerTool[]>;
   now?: Date;
+};
+
+type PlannedStep = {
+  title: string;
+  description: string;
+  toolIndex: number;
+  inputs: Record<string, unknown>;
+  loopGroup?: string | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -297,6 +308,12 @@ const plannedNodeSchema = z.object({
     .describe(
       "Key-value map of input parameter values inferred from the recording data. Only include values you are confident about."
     ),
+  loopGroup: z
+    .string()
+    .optional()
+    .describe(
+      "Optional non-empty identifier. Use the same id for steps that should execute inside one for-each loop."
+    ),
 });
 
 const workflowPlanSchema = z.object({
@@ -401,6 +418,204 @@ function extractSearchKeywords(query: string): string[] {
   return Array.from(new Set(tokens));
 }
 
+function createLinearEdges(
+  nodes: GeneratedWorkflowModel["nodes"]
+): GeneratedWorkflowModel["edges"] {
+  return nodes.slice(1).map((node, index) => ({
+    id: `edge-${nodes[index].id}-${node.id}`,
+    source: nodes[index].id,
+    target: node.id,
+    kind: "sequence",
+  }));
+}
+
+function normalizeLoopGroup(value: string | null | undefined) {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+type LoopRegionCandidate = {
+  start: number;
+  blockSize: number;
+  reason: string;
+};
+
+function findLoopRegionFromLlmTags(loopGroups: Array<string | null>): LoopRegionCandidate | null {
+  for (let index = 0; index < loopGroups.length; index += 1) {
+    const loopGroup = normalizeLoopGroup(loopGroups[index]);
+    if (!loopGroup) continue;
+
+    let end = index + 1;
+    while (end < loopGroups.length && normalizeLoopGroup(loopGroups[end]) === loopGroup) {
+      end += 1;
+    }
+
+    return {
+      start: index,
+      blockSize: Math.max(1, end - index),
+      reason: `LLM marked loop group "${loopGroup}".`,
+    };
+  }
+  return null;
+}
+
+function makeUniqueNodeId(base: string, existingIds: Set<string>) {
+  if (!existingIds.has(base)) return base;
+  let counter = 2;
+  while (existingIds.has(`${base}-${counter}`)) {
+    counter += 1;
+  }
+  return `${base}-${counter}`;
+}
+
+function buildLoopAwareGraph(args: {
+  nodes: GeneratedWorkflowModel["nodes"];
+  variables: GeneratedWorkflowModel["variables"];
+  loopGroups: Array<string | null>;
+}) {
+  const candidate = findLoopRegionFromLlmTags(args.loopGroups);
+
+  if (!candidate) {
+    return {
+      nodes: args.nodes,
+      edges: createLinearEdges(args.nodes),
+      variables: args.variables,
+      reason: null as string | null,
+    };
+  }
+
+  const existingIds = new Set(args.nodes.map((node) => node.id));
+  const loopNodeId = makeUniqueNodeId(`loop-${candidate.start + 1}`, existingIds);
+  existingIds.add(loopNodeId);
+
+  const start = candidate.start;
+  const blockStart = start;
+  const blockEndExclusive = start + candidate.blockSize;
+  const repeatedEndExclusive = blockEndExclusive;
+
+  const before = args.nodes.slice(0, blockStart);
+  const block = args.nodes.slice(blockStart, blockEndExclusive);
+  const after = args.nodes.slice(repeatedEndExclusive);
+
+  const removedNodeIds = new Set<string>();
+
+  const loopNode: GeneratedWorkflowModel["nodes"][number] = {
+    id: loopNodeId,
+    type: "control",
+    nodeType: "loop_for_each",
+    title: "For each item",
+    description: "Repeat this block for each item in a list.",
+    toolId: null,
+    actionId: null,
+    defaults: {},
+    requiredInputs: ["items"],
+    unresolvedInputs: ["items"],
+    control: {
+      sourceExpression: `{{${loopNodeId}.items}}`,
+      itemAlias: "item",
+      maxIterations: 100,
+    },
+  };
+
+  let endNode: GeneratedWorkflowModel["nodes"][number] | null = null;
+  if (after.length === 0) {
+    const endNodeId = makeUniqueNodeId("end-1", existingIds);
+    endNode = {
+      id: endNodeId,
+      type: "control",
+      nodeType: "end",
+      title: "End",
+      description: "Workflow complete.",
+      toolId: null,
+      actionId: null,
+      defaults: {},
+      requiredInputs: [],
+      unresolvedInputs: [],
+    };
+  }
+
+  const nodes: GeneratedWorkflowModel["nodes"] = [
+    ...before,
+    loopNode,
+    ...block,
+    ...after,
+    ...(endNode ? [endNode] : []),
+  ];
+
+  const edges: GeneratedWorkflowModel["edges"] = [];
+  const pushEdge = (
+    source: string,
+    target: string,
+    kind: GeneratedWorkflowModel["edges"][number]["kind"],
+    label?: string
+  ) => {
+    edges.push({
+      id: `edge-${source}-${target}-${kind || "sequence"}`,
+      source,
+      target,
+      kind,
+      label,
+    });
+  };
+
+  for (let i = 1; i < before.length; i += 1) {
+    pushEdge(before[i - 1].id, before[i].id, "sequence");
+  }
+
+  const firstBlockNode = block[0];
+  const lastBlockNode = block[block.length - 1];
+  if (before.length > 0) {
+    pushEdge(before[before.length - 1].id, loopNode.id, "sequence");
+  }
+  if (firstBlockNode) {
+    pushEdge(loopNode.id, firstBlockNode.id, "loop_body", "for each");
+  }
+  for (let i = 1; i < block.length; i += 1) {
+    pushEdge(block[i - 1].id, block[i].id, "sequence");
+  }
+  if (lastBlockNode) {
+    pushEdge(lastBlockNode.id, loopNode.id, "loop_next", "next");
+  }
+
+  const afterEntry = after[0] ?? endNode;
+  if (afterEntry) {
+    pushEdge(loopNode.id, afterEntry.id, "loop_done", "done");
+  }
+
+  for (let i = 1; i < after.length; i += 1) {
+    pushEdge(after[i - 1].id, after[i].id, "sequence");
+  }
+
+  const variables = args.variables
+    .filter((variable) => {
+      if (removedNodeIds.size === 0) return true;
+      for (const nodeId of removedNodeIds) {
+        if (variable.key.startsWith(`${nodeId}.`)) return false;
+        if (variable.scope === `node:${nodeId}`) return false;
+      }
+      return true;
+    })
+    .concat([
+      {
+        key: `${loopNode.id}.items`,
+        valueType: "array",
+        required: true,
+        source: "expression",
+        scope: `loop:${loopNode.id}`,
+        defaultValue: null,
+        expression: "{{workflow.items}}",
+      },
+    ]);
+
+  return {
+    nodes,
+    edges,
+    variables,
+    reason: candidate.reason,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Main planner
 // ---------------------------------------------------------------------------
@@ -491,7 +706,7 @@ export async function planGeneratedWorkflow({
   const apiKey = process.env.AI_GATEWAY_API_KEY;
 
   // Single LLM call to plan the entire workflow
-  let plannedSteps: z.infer<typeof workflowPlanSchema>["steps"] = [];
+  let plannedSteps: PlannedStep[] = [];
   let llmError: string | null = null;
 
   if (apiKey && allTools.length > 0) {
@@ -507,6 +722,7 @@ Rules:
 - Each step should pick the BEST matching tool from the catalog (by index). Use -1 only if no tool fits.
 - For each step, infer as many input parameter values as possible from the recording data (URLs visited, text typed, buttons clicked, page titles, etc.).
 - Collapse rapid sequences (e.g. multiple keystrokes) into a single step.
+- If multiple contiguous steps should run for each item in a list, assign a shared non-empty "loopGroup" id on those steps.
 - Use page titles and domains for context, not raw selectors.
 - For the "inputs" field, use the tool's input parameter names as keys and fill in values from the recording.
 - Only include input values you can confidently infer from the recording. Do not guess.`,
@@ -518,7 +734,13 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
         temperature: 0,
         maxOutputTokens: 4096,
       });
-      plannedSteps = object.steps;
+      plannedSteps = object.steps.map((step) => ({
+        title: step.title,
+        description: step.description,
+        toolIndex: step.toolIndex,
+        inputs: step.inputs,
+        loopGroup: normalizeLoopGroup(step.loopGroup),
+      }));
     } catch (error) {
       llmError = error instanceof Error ? error.message : "LLM planning call failed.";
     }
@@ -533,11 +755,13 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       description: step.description,
       toolIndex: -1,
       inputs: {},
+      loopGroup: null,
     }));
   }
 
   const nodes: GeneratedWorkflowModel["nodes"] = [];
   const variables: GeneratedWorkflowModel["variables"] = [];
+  const loopGroups: Array<string | null> = [];
 
   for (let index = 0; index < plannedSteps.length; index += 1) {
     const planned = plannedSteps[index];
@@ -550,6 +774,7 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       nodes.push({
         id: `node-${index + 1}`,
         type: "tool",
+        nodeType: "action",
         title: planned.title,
         description: planned.description,
         toolId: null,
@@ -559,12 +784,14 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
         unresolvedInputs: ["tool_selection"],
       });
       variables.push({
-        key: `node${index + 1}.tool_selection`,
+        key: `node-${index + 1}.tool_selection`,
         valueType: "string",
         required: true,
         source: "tool_schema",
+        scope: `node:node-${index + 1}`,
         defaultValue: null,
       });
+      loopGroups.push(planned.loopGroup ?? null);
       continue;
     }
 
@@ -579,12 +806,13 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       if (value !== null && value !== undefined && value !== "") {
         defaults[key] = value;
         variables.push({
-          key: `node${index + 1}.${key}`,
+          key: `node-${index + 1}.${key}`,
           valueType: inferValueType(
             isRecord(properties[key]) ? properties[key] : {}
           ),
           required: required.includes(key),
           source: "recording",
+          scope: `node:node-${index + 1}`,
           defaultValue: value,
         });
       }
@@ -595,12 +823,13 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       if (key in defaults) continue;
       unresolvedInputs.push(key);
       variables.push({
-        key: `node${index + 1}.${key}`,
+        key: `node-${index + 1}.${key}`,
         valueType: inferValueType(
           isRecord(properties[key]) ? properties[key] : {}
         ),
         required: true,
         source: "tool_schema",
+        scope: `node:node-${index + 1}`,
         defaultValue: null,
       });
     }
@@ -608,6 +837,7 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
     nodes.push({
       id: `node-${index + 1}`,
       type: "tool",
+      nodeType: "action",
       title: planned.title,
       description: planned.description,
       toolId: selectedTool.toolkitSlug,
@@ -616,57 +846,69 @@ ${JSON.stringify(toolCatalog, null, 2)}`,
       requiredInputs: required,
       unresolvedInputs,
     });
+    loopGroups.push(planned.loopGroup ?? null);
   }
 
-  const edges: GeneratedWorkflowModel["edges"] = nodes
-    .slice(1)
-    .map((node, index) => ({
-      id: `edge-${nodes[index].id}-${node.id}`,
-      source: nodes[index].id,
-      target: node.id,
-    }));
+  const loopAwareGraph = buildLoopAwareGraph({
+    nodes,
+    variables,
+    loopGroups,
+  });
+  const validation = validateGeneratedWorkflowModel({
+    version: "1.0",
+    engine: "composio-vercel-ai-sdk",
+    status: "draft",
+    generatedAt: now.toISOString(),
+    nodes: loopAwareGraph.nodes,
+    edges: loopAwareGraph.edges,
+    variables: loopAwareGraph.variables,
+    unresolvedVariables: [],
+    metadata: {
+      reason: "",
+      deterministicPlanStepCount,
+      semanticActionCount,
+      toolCandidates: detectedTools.map((tool) => tool.id),
+    },
+  });
 
-  const unresolvedVariables = Array.from(
-    new Set(
-      nodes.flatMap((node) =>
-        node.unresolvedInputs.map((input) => `${node.id}.${input}`)
-      )
-    )
-  );
-  const mappedNodeCount = nodes.filter((node) =>
-    Boolean(node.actionId)
+  const unresolvedVariables = validation.unresolvedVariables;
+  const mappedNodeCount = loopAwareGraph.nodes.filter(
+    (node) => node.nodeType === "action" && Boolean(node.actionId)
   ).length;
 
+  const hasValidationErrors = validation.errors.length > 0;
+  const hasValidationWarnings = validation.warnings.length > 0;
   const status: GeneratedWorkflowModel["status"] =
-    mappedNodeCount === 0
+    mappedNodeCount === 0 || hasValidationErrors
       ? "not_configured"
       : unresolvedVariables.length > 0
         ? "draft"
         : "ready";
 
-  const reason =
+  const reasonParts: string[] = [];
+  if (loopAwareGraph.reason) reasonParts.push(loopAwareGraph.reason);
+  if (llmError) reasonParts.push(`LLM: ${llmError}`);
+  if (toolSearchError) reasonParts.push(`Tool search: ${toolSearchError}`);
+  if (hasValidationErrors) reasonParts.push(`Validation errors: ${validation.errors.join(" ")}`);
+  if (hasValidationWarnings) reasonParts.push(`Validation warnings: ${validation.warnings.join(" ")}`);
+
+  const fallbackReason =
     mappedNodeCount === 0
-      ? llmError && toolSearchError
-        ? `Workflow planning failed: ${llmError} Tool search also failed: ${toolSearchError}`
-        : llmError
-          ? `Workflow planning failed: ${llmError}`
-          : toolSearchError
-            ? `No workflow nodes generated because Composio tool search failed: ${toolSearchError}`
-            : "No matching Composio tools found for the current recording."
+      ? "No matching Composio tools found for the current recording."
       : unresolvedVariables.length > 0
-        ? llmError
-          ? `Generated workflow draft created with fallback steps (LLM error: ${llmError}). Some required inputs are unresolved.`
-          : "Generated workflow draft created with unresolved required inputs."
+        ? "Generated workflow draft created with unresolved required inputs."
         : "Generated workflow is ready for execution.";
+
+  const reason = reasonParts.length > 0 ? reasonParts.join(" ") : fallbackReason;
 
   return {
     version: "1.0",
     engine: "composio-vercel-ai-sdk",
     status,
     generatedAt: now.toISOString(),
-    nodes,
-    edges,
-    variables,
+    nodes: loopAwareGraph.nodes,
+    edges: loopAwareGraph.edges,
+    variables: loopAwareGraph.variables,
     unresolvedVariables,
     metadata: {
       reason,
