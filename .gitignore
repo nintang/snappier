@@ -12,6 +12,10 @@
 /.next/
 /out/
 
+# next/swc backup artifacts (can be huge)
+/.next.bak*/
+/.swc.bak*/
+
 # production
 /build
 
