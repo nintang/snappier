@@ -43,21 +43,37 @@ export async function POST(request: Request) {
       );
     }
 
-    // Look up the default auth config for this toolkit
+    // Look up the default auth config for this toolkit, or auto-create one
+    // using Composio's managed OAuth credentials so users never need to
+    // manually configure integrations in the Composio dashboard.
     const authConfigs = await composioClient.authConfigs.list({
       toolkit: toolkitSlug,
     });
-    const authConfig = authConfigs.items[0];
-    if (!authConfig) {
-      return NextResponse.json(
-        { error: `No auth config found for toolkit "${toolkitSlug}". Set one up in the Composio dashboard.` },
-        { status: 404 }
-      );
+    let authConfigId = authConfigs.items[0]?.id;
+
+    if (!authConfigId) {
+      try {
+        const created = await composioClient.authConfigs.create(toolkitSlug, {
+          type: "use_composio_managed_auth" as const,
+        });
+        authConfigId = created.id;
+      } catch (createErr) {
+        console.error(
+          `[connections/initiate] Failed to auto-create auth config for "${toolkitSlug}":`,
+          createErr
+        );
+        return NextResponse.json(
+          {
+            error: `Could not set up authentication for "${toolkitSlug}". This toolkit may not support Composio-managed auth — configure it manually in the Composio dashboard.`,
+          },
+          { status: 404 }
+        );
+      }
     }
 
     const connectionRequest = await composioClient.connectedAccounts.link(
       userId,
-      authConfig.id,
+      authConfigId,
       { callbackUrl: buildConnectionsCallbackUrl(request.url, returnToPath) }
     );
 
