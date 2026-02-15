@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { WorkflowStudio } from "@/components/studio/WorkflowStudio";
 
 export const metadata: Metadata = {
-  title: "Workflow Studio",
+  title: "Snappier",
 };
 
 type Props = {

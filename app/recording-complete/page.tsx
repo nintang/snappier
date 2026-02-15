@@ -4,7 +4,7 @@ import { getProcessResult } from "@/lib/process-store";
 import { RecordingComplete } from "@/components/recording-complete/RecordingComplete";
 
 export const metadata: Metadata = {
-  title: "Recording Complete — Workflow Studio",
+  title: "Recording Complete — Snappier",
 };
 
 type Props = {

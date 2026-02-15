@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ConnectionGate } from "@/components/connect/ConnectionGate";
 
 export const metadata: Metadata = {
-  title: "Connect Tools — Workflow Studio",
+  title: "Connect Tools — Snappier",
 };
 
 type Props = {

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ConnectionGate } from "@/components/connect/ConnectionGate";
 
 export const metadata: Metadata = {
-  title: "Connections — Workflow Studio",
+  title: "Connections — Snappier",
 };
 
 export default function ConnectionsPageRoute() {
