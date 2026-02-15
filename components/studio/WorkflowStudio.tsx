@@ -1,12 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
 import { StudioHeader } from "../ui/StudioHeader";
 import { RecordingPanel } from "./RecordingPanel";
 import { StepsPanel } from "./StepsPanel";
 import { VariableDrawer } from "./VariableDrawer";
 import dynamic from "next/dynamic";
+import type { ProcessPayload } from "@/lib/process-store";
+import {
+  buildRecordingTimestamps,
+  buildWorkflowSteps,
+  detectToolsFromProcess,
+  getConnectionStorageKey,
+  inferWorkflowName,
+  type WorkflowStep,
+} from "@/lib/process-presenter";
 import styles from "./WorkflowStudio.module.css";
 
 const WorkflowGraph = dynamic(() => import("./WorkflowGraph").then((m) => m.WorkflowGraph), {
@@ -15,65 +25,414 @@ const WorkflowGraph = dynamic(() => import("./WorkflowGraph").then((m) => m.Work
 });
 
 export type StepData = {
-  id: string;
-  kind: string;
-  description: string;
-  enabled: boolean;
+  id: WorkflowStep["id"];
+  kind: WorkflowStep["kind"];
+  description: WorkflowStep["description"];
+  enabled: WorkflowStep["enabled"];
+  startMs: WorkflowStep["startMs"];
+  endMs: WorkflowStep["endMs"];
 };
-
-const MOCK_STEPS: StepData[] = [
-  { id: "s1", kind: "Navigate", description: "Go to gmail.com", enabled: true },
-  { id: "s2", kind: "Click", description: "Click 'Compose' button", enabled: true },
-  { id: "s3", kind: "Type", description: "Type 'Invoice' in subject field", enabled: true },
-  { id: "s4", kind: "Click", description: "Attach PDF invoice file", enabled: true },
-  { id: "s5", kind: "Extract", description: "Extract PDF data fields", enabled: true },
-  { id: "s6", kind: "Action", description: "Add row to Google Sheets", enabled: true },
-];
 
 type WorkflowStudioProps = {
   workflowId: string;
 };
 
-export function WorkflowStudio({ workflowId: _workflowId }: WorkflowStudioProps) {
-  const [title, setTitle] = useState("Invoice Automation");
-  const [activeStep, setActiveStep] = useState<string>("s1");
+type LoadState = "loading" | "ready" | "error";
+type RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+type RunStartResponse = {
+  runId: string;
+  processId: string;
+  engine: "deterministic" | "semantic";
+  status: "queued" | "running";
+  sessionId: string | null;
+  sessionUrl: string | null;
+  startedAt: string;
+  message?: string;
+  error?: string;
+};
+
+type RunDetailResponse = {
+  id: string;
+  status: RunStatus;
+  sessionId: string | null;
+  sessionUrl: string | null;
+  errorSummary: string | null;
+  steps: Array<{
+    stepId: string;
+    label: string;
+    status: "pending" | "running" | "succeeded" | "failed" | "skipped";
+    error: string | null;
+  }>;
+};
+
+function parseConnectionMap(raw: string | null) {
+  if (!raw) return {} as Record<string, boolean>;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(parsed).map(([key, value]) => [key, Boolean(value)])
+    );
+  } catch {
+    return {} as Record<string, boolean>;
+  }
+}
+
+export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
+  const router = useRouter();
+  const [processData, setProcessData] = useState<ProcessPayload | null>(null);
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [title, setTitle] = useState("Recorded workflow");
+  const [activeStep, setActiveStep] = useState<string>("");
   const [view, setView] = useState<"timeline" | "graph">("timeline");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [runStatusText, setRunStatusText] = useState("");
+  const [runPending, setRunPending] = useState(false);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [activeRunDetail, setActiveRunDetail] = useState<RunDetailResponse | null>(null);
+  const [openedSessionUrl, setOpenedSessionUrl] = useState<string | null>(null);
+  const [connections, setConnections] = useState<Record<string, boolean>>({});
+
+  const [aiStepsLoading, setAiStepsLoading] = useState(false);
+
+  useEffect(() => {
+    let canceled = false;
+
+    const loadProcess = async () => {
+      setLoadState("loading");
+      setLoadError(null);
+
+      try {
+        const response = await fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          throw new Error(`Failed to load workflow (${response.status})`);
+        }
+        const payload = (await response.json()) as ProcessPayload;
+        if (canceled) return;
+
+        setProcessData(payload);
+        setTitle(inferWorkflowName(payload, `Workflow ${workflowId.slice(0, 8)}`));
+        setLoadState("ready");
+
+        // If no AI steps yet, poll until they arrive
+        if (!payload.aiSteps || payload.aiSteps.length === 0) {
+          setAiStepsLoading(true);
+        }
+      } catch (error) {
+        if (canceled) return;
+        setLoadState("error");
+        setLoadError(
+          error instanceof Error ? error.message : "Unable to load workflow recording."
+        );
+      }
+    };
+
+    void loadProcess();
+
+    return () => {
+      canceled = true;
+    };
+  }, [workflowId]);
+
+  useEffect(() => {
+    if (!aiStepsLoading) return;
+    let canceled = false;
+    let attempts = 0;
+    const maxAttempts = 15;
+
+    const poll = setInterval(async () => {
+      attempts += 1;
+      if (attempts > maxAttempts) {
+        setAiStepsLoading(false);
+        clearInterval(poll);
+        return;
+      }
+      try {
+        const response = await fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
+          cache: "no-store",
+        });
+        if (!response.ok || canceled) return;
+        const payload = (await response.json()) as ProcessPayload;
+        if (canceled) return;
+        if (payload.aiSteps && payload.aiSteps.length > 0) {
+          setProcessData(payload);
+          setTitle(inferWorkflowName(payload, `Workflow ${workflowId.slice(0, 8)}`));
+          setAiStepsLoading(false);
+          clearInterval(poll);
+        }
+      } catch {
+        // keep polling
+      }
+    }, 2000);
+
+    return () => {
+      canceled = true;
+      clearInterval(poll);
+    };
+  }, [aiStepsLoading, workflowId]);
+
+  const steps = useMemo<StepData[]>(() => {
+    if (!processData) return [];
+    return buildWorkflowSteps(processData);
+  }, [processData]);
+
+  useEffect(() => {
+    if (steps.length === 0) {
+      setActiveStep("");
+      return;
+    }
+
+    if (!steps.some((step) => step.id === activeStep)) {
+      setActiveStep(steps[0].id);
+    }
+  }, [steps, activeStep]);
+
+  const tools = useMemo(() => {
+    if (!processData) return [];
+    return detectToolsFromProcess(processData);
+  }, [processData]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const key = getConnectionStorageKey(workflowId);
+    const persisted = parseConnectionMap(window.localStorage.getItem(key));
+    const nextConnections: Record<string, boolean> = {};
+
+    for (const tool of tools) {
+      nextConnections[tool.id] = Boolean(persisted[tool.id]);
+    }
+
+    setConnections(nextConnections);
+  }, [workflowId, tools]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || tools.length === 0) return;
+    const key = getConnectionStorageKey(workflowId);
+    window.localStorage.setItem(key, JSON.stringify(connections));
+  }, [workflowId, tools.length, connections]);
+
+  const connectedCount = tools.reduce((count, tool) => {
+    return count + (connections[tool.id] ? 1 : 0);
+  }, 0);
+  const allConnected = tools.length === 0 || connectedCount === tools.length;
+  const connectionStatus =
+    allConnected ? "connected" : connectedCount === 0 ? "disconnected" : "partial";
+  const hasMissingConnections = tools.length > 0 && !allConnected;
+  const videoOffsetMs = processData?.trace?.videoOffsetMs ?? 0;
+  const recordingTimestamps = buildRecordingTimestamps(steps, steps.length, videoOffsetMs);
+  const isActiveRunTerminal = Boolean(
+    activeRunDetail &&
+      (activeRunDetail.status === "succeeded" ||
+        activeRunDetail.status === "failed" ||
+        activeRunDetail.status === "cancelled")
+  );
+  const isRunInFlight = Boolean(activeRunId) && !isActiveRunTerminal;
+
+  useEffect(() => {
+    if (!activeRunId) return;
+    let canceled = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const syncRun = async () => {
+      try {
+        const response = await fetch(`/api/runs/${encodeURIComponent(activeRunId)}`, {
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          throw new Error(`Run status check failed (${response.status})`);
+        }
+
+        const run = (await response.json()) as RunDetailResponse;
+        if (canceled) return;
+        setActiveRunDetail(run);
+
+        if (run.sessionUrl && run.sessionUrl !== openedSessionUrl && typeof window !== "undefined") {
+          window.open(run.sessionUrl, "_blank", "noopener,noreferrer");
+          setOpenedSessionUrl(run.sessionUrl);
+        }
+
+        if (run.status === "queued") {
+          setRunStatusText("Deterministic run queued...");
+        } else if (run.status === "running") {
+          const runningStep = run.steps.find((step) => step.status === "running");
+          setRunStatusText(
+            runningStep ? `Running: ${runningStep.label}` : "Deterministic run in progress..."
+          );
+        } else if (run.status === "succeeded") {
+          setRunStatusText("Deterministic run completed successfully.");
+        } else if (run.status === "failed") {
+          const failedStep = run.steps.find((step) => step.status === "failed");
+          const reason =
+            failedStep?.error || run.errorSummary || "Deterministic replay failed.";
+          const where = failedStep?.label ? ` at "${failedStep.label}"` : "";
+          setRunStatusText(`Deterministic run failed${where}: ${reason}`);
+        } else if (run.status === "cancelled") {
+          setRunStatusText(`Run cancelled${run.errorSummary ? `: ${run.errorSummary}` : "."}`);
+        }
+
+        if (run.status === "succeeded" || run.status === "failed" || run.status === "cancelled") {
+          setActiveRunId(null);
+        }
+      } catch (error) {
+        if (canceled) return;
+        setRunStatusText(error instanceof Error ? error.message : "Failed to poll run status.");
+      }
+    };
+
+    void syncRun();
+    timer = setInterval(() => {
+      void syncRun();
+    }, 2000);
+
+    return () => {
+      canceled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [activeRunId, openedSessionUrl]);
+
+  const handleRunWorkflow = async () => {
+    if (runPending || isRunInFlight || hasMissingConnections || steps.length === 0) return;
+
+    setRunPending(true);
+    setRunStatusText("Starting deterministic workflow replay...");
+
+    try {
+      const response = await fetch("/api/run-workflow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ processId: workflowId, engine: "deterministic" }),
+      });
+
+      const body = (await response.json().catch(() => null)) as RunStartResponse | null;
+      if (!response.ok) {
+        throw new Error(body?.error || `Run request failed (${response.status})`);
+      }
+
+      setActiveRunId(body?.runId || null);
+      setActiveRunDetail(null);
+      setOpenedSessionUrl(body?.sessionUrl || null);
+
+      if (body?.sessionUrl && typeof window !== "undefined") {
+        window.open(body.sessionUrl, "_blank", "noopener,noreferrer");
+      }
+
+      const runLabel = body?.runId ? `Run ${body.runId.slice(0, 8)}... queued.` : "Run queued.";
+      setRunStatusText(runLabel);
+    } catch (error) {
+      setRunStatusText(
+        error instanceof Error ? error.message : "Unable to start workflow execution."
+      );
+    } finally {
+      setRunPending(false);
+    }
+  };
+
+  const handleSaveDraft = () => {
+    if (typeof window === "undefined") return;
+    const draftKey = `treehacks.draft.${workflowId}`;
+    window.localStorage.setItem(
+      draftKey,
+      JSON.stringify({
+        title,
+        updatedAt: new Date().toISOString(),
+        processId: workflowId,
+      })
+    );
+    setRunStatusText("Draft metadata saved on this device.");
+  };
+
+  const handleExport = () => {
+    const blob = new Blob([JSON.stringify(processData, null, 2)], {
+      type: "application/json",
+    });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = `workflow-${workflowId}.json`;
+    anchor.click();
+    URL.revokeObjectURL(objectUrl);
+    setRunStatusText("Workflow export downloaded.");
+  };
+
+  if (loadState === "loading") {
+    return (
+      <div className={styles.page}>
+        <StudioHeader title={title} />
+        <div className={styles.loadingState}>Loading workflow data...</div>
+      </div>
+    );
+  }
+
+  if (loadState === "error" || !processData) {
+    return (
+      <div className={styles.page}>
+        <StudioHeader title="Workflow unavailable" />
+        <div className={styles.errorState}>
+          <p>{loadError || "Workflow not found."}</p>
+          <button className={styles.bannerBtn} onClick={() => router.push("/start")}>
+            Back to Start
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.page}>
       <StudioHeader
         title={title}
         onTitleChange={setTitle}
-        connectionStatus="partial"
-        connectionCount={{ connected: 2, total: 3 }}
+        connectionStatus={connectionStatus}
+        connectionCount={{ connected: connectedCount, total: tools.length }}
+        onRunWorkflow={handleRunWorkflow}
+        runDisabled={runPending || isRunInFlight || hasMissingConnections || steps.length === 0}
+        runLabel={runPending ? "Starting..." : isRunInFlight ? "Running..." : "Run Workflow"}
+        onSaveDraft={handleSaveDraft}
+        onExport={handleExport}
       />
 
-      <div className={styles.banner}>
-        <TriangleAlert size={16} />
-        <span className={styles.bannerText}>
-          1 required tool is not connected. Running and exporting are disabled until all connections
-          are set up.
-        </span>
-        <button className={styles.bannerBtn}>Fix connections</button>
-      </div>
+      {hasMissingConnections && (
+        <div className={styles.banner}>
+          <TriangleAlert size={16} />
+          <span className={styles.bannerText}>
+            {tools.length - connectedCount} required tool
+            {tools.length - connectedCount === 1 ? "" : "s"} not connected. Running is disabled
+            until all required connections are set up.
+          </span>
+          <button
+            className={styles.bannerBtn}
+            onClick={() => router.push(`/connect/${encodeURIComponent(workflowId)}`)}
+          >
+            Fix connections
+          </button>
+        </div>
+      )}
+      {runStatusText && <div className={styles.runStatus}>{runStatusText}</div>}
 
       <div className={styles.body}>
-        <RecordingPanel />
+        <RecordingPanel
+          processId={workflowId}
+          hasVideo={Boolean(processData.video)}
+          timestamps={recordingTimestamps}
+        />
         <div className={styles.centerPanel}>
           <StepsPanel
-            steps={MOCK_STEPS}
+            steps={steps}
             activeStep={activeStep}
             onSelectStep={setActiveStep}
             view={view}
             onViewChange={setView}
+            aiLoading={aiStepsLoading}
           />
           {view === "graph" && (
             <div className={styles.graphContainer}>
-              <WorkflowGraph steps={MOCK_STEPS} />
+              <WorkflowGraph steps={steps} workflowId={workflowId} />
             </div>
           )}
         </div>
-        <VariableDrawer activeStep={MOCK_STEPS.find((s) => s.id === activeStep)} />
+        <VariableDrawer activeStep={steps.find((step) => step.id === activeStep)} />
       </div>
     </div>
   );

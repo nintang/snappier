@@ -10,15 +10,25 @@ type RunsTableProps = {
   onSelectRun: (id: string) => void;
   filter: "all" | "succeeded" | "failed";
   onFilterChange: (filter: "all" | "succeeded" | "failed") => void;
+  emptyStateText?: string;
 };
 
 const STATUS_COLORS: Record<string, { color: string; bg: string; label: string }> = {
+  queued: { color: "#B45309", bg: "#FFFBEB", label: "Queued" },
+  running: { color: "#2563EB", bg: "#EFF6FF", label: "Running" },
   succeeded: { color: "#059669", bg: "#ECFDF5", label: "Succeeded" },
   failed: { color: "#DC2626", bg: "#FEF2F2", label: "Failed" },
   cancelled: { color: "#78716C", bg: "#F5F5F4", label: "Cancelled" },
 };
 
-export function RunsTable({ runs, selectedRun, onSelectRun, filter, onFilterChange }: RunsTableProps) {
+export function RunsTable({
+  runs,
+  selectedRun,
+  onSelectRun,
+  filter,
+  onFilterChange,
+  emptyStateText,
+}: RunsTableProps) {
   return (
     <div className={styles.panel}>
       <div className={styles.header}>
@@ -50,25 +60,32 @@ export function RunsTable({ runs, selectedRun, onSelectRun, filter, onFilterChan
 
       <div className={styles.table}>
         <div className={styles.tableHead}>
-          <span className={styles.th} style={{ width: 200 }}>Workflow</span>
+          <span className={styles.th} style={{ width: 180 }}>Workflow</span>
           <span className={styles.th} style={{ width: 140 }}>Source</span>
+          <span className={styles.th} style={{ width: 110 }}>Engine</span>
           <span className={styles.th} style={{ width: 80 }}>Trigger</span>
           <span className={styles.th} style={{ width: 100 }}>Status</span>
           <span className={styles.th} style={{ width: 80 }}>Duration</span>
           <span className={styles.th} style={{ flex: 1 }}>Run time</span>
         </div>
+        {runs.length === 0 && (
+          <div className={styles.emptyState}>{emptyStateText || "No runs found."}</div>
+        )}
         {runs.map((run) => {
-          const status = STATUS_COLORS[run.status];
+          const status = STATUS_COLORS[run.status] || STATUS_COLORS.failed;
           return (
             <div
               key={run.id}
               className={`${styles.row} ${run.id === selectedRun ? styles.rowSelected : ""}`}
               onClick={() => onSelectRun(run.id)}
             >
-              <span className={styles.cellName} style={{ width: 200 }}>
+              <span className={styles.cellName} style={{ width: 180 }}>
                 {run.workflow}
               </span>
               <span className={styles.cell} style={{ width: 140 }}>{run.source}</span>
+              <span className={styles.cell} style={{ width: 110 }}>
+                {run.engine === "deterministic" ? "Deterministic" : "Semantic"}
+              </span>
               <span className={styles.cell} style={{ width: 80 }}>{run.trigger}</span>
               <span style={{ width: 100 }}>
                 <span

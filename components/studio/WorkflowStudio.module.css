@@ -1,8 +1,10 @@
 .page {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   background: var(--color-bg);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .banner {
@@ -42,9 +44,18 @@
   opacity: 0.9;
 }
 
+.runStatus {
+  padding: 10px 24px;
+  font-size: 13px;
+  color: var(--color-stone-600);
+  border-bottom: 1px solid var(--color-stone-200);
+  background: var(--color-bg-white);
+}
+
 .body {
   display: flex;
   flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -67,5 +78,25 @@
   justify-content: center;
   height: 100%;
   color: var(--color-stone-400);
+  font-size: 14px;
+}
+
+.loadingState {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-stone-500);
+  font-size: 14px;
+}
+
+.errorState {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--color-error);
   font-size: 14px;
 }

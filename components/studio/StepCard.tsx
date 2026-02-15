@@ -11,7 +11,46 @@ type StepCardProps = {
   onClick: () => void;
 };
 
+const KIND_STYLE: Record<string, string | undefined> = {
+  Navigate: styles.kindNavigate,
+  Click: styles.kindClick,
+  Type: styles.kindType,
+  Search: styles.kindSearch,
+  Submit: styles.kindSubmit,
+  "Switch Tab": styles.kindSwitchTab,
+  "Open Link": styles.kindClick,
+  "Open Menu": styles.kindClick,
+  Action: styles.kindAction,
+};
+
+function renderDescription(description: string) {
+  // Split on quoted strings and render them as inline data chips
+  const parts = description.split(/("[^"]*"|'[^']*')/g);
+  if (parts.length === 1) return <span>{description}</span>;
+
+  return (
+    <>
+      {parts.map((part, i) => {
+        if (
+          (part.startsWith('"') && part.endsWith('"')) ||
+          (part.startsWith("'") && part.endsWith("'"))
+        ) {
+          const inner = part.slice(1, -1);
+          return (
+            <span key={i} className={styles.dataChip}>
+              {inner}
+            </span>
+          );
+        }
+        return <span key={i}>{part}</span>;
+      })}
+    </>
+  );
+}
+
 export function StepCard({ step, index, isActive, onClick }: StepCardProps) {
+  const kindClass = KIND_STYLE[step.kind] || styles.kindAction;
+
   return (
     <div
       className={`${styles.card} ${isActive ? styles.cardActive : ""}`}
@@ -20,9 +59,11 @@ export function StepCard({ step, index, isActive, onClick }: StepCardProps) {
       <div className={`${styles.number} ${isActive ? styles.numberActive : ""}`}>
         <span>{index + 1}</span>
       </div>
+      <span className={`${styles.kindChip} ${kindClass}`}>{step.kind}</span>
       <div className={styles.info}>
-        <span className={styles.kind}>{step.kind}</span>
-        <span className={styles.desc}>{step.description}</span>
+        <div className={styles.desc}>
+          {renderDescription(step.description)}
+        </div>
       </div>
       <div className={styles.actions}>
         <ToggleRight size={20} className={styles.toggleIcon} />

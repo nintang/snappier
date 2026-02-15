@@ -1,12 +1,15 @@
 .page {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   background: var(--color-bg);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .body {
   display: flex;
   flex: 1;
+  min-height: 0;
   overflow: hidden;
 }

@@ -67,6 +67,16 @@
   font-family: monospace;
 }
 
+.metaLink {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-primary);
+}
+
+.metaLink:hover {
+  text-decoration: underline;
+}
+
 .statusBadge {
   display: inline-flex;
   align-items: center;
@@ -101,6 +111,16 @@
   color: var(--color-stone-700);
 }
 
+.spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .openStudio {
   display: flex;
   align-items: center;
@@ -115,4 +135,11 @@
 
 .openStudio:hover {
   opacity: 0.8;
+}
+
+.emptyState {
+  margin: auto;
+  text-align: center;
+  color: var(--color-stone-500);
+  font-size: 13px;
 }

@@ -100,3 +100,8 @@
 .primaryBtn:hover {
   background: var(--color-primary-hover);
 }
+
+.primaryBtn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}

@@ -1,68 +1,158 @@
 "use client";
 
-import { Play, SkipBack, SkipForward, Volume2, Maximize2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Play } from "lucide-react";
+import {
+  findActiveTimestampId,
+  type RecordingTimestamp,
+} from "@/lib/process-presenter";
+import { OverflowMarquee } from "@/components/ui/OverflowMarquee";
 import styles from "./RecordingPanel.module.css";
 
-const TIMESTAMPS = [
-  { time: "0:15", label: "Navigate to Gmail.com" },
-  { time: "0:24", label: "Click Compose button" },
-  { time: "0:38", label: "Type in subject field" },
-  { time: "1:12", label: "Attach PDF invoice" },
-  { time: "2:05", label: "Extract PDF data fields" },
-  { time: "2:48", label: "Add row to Google Sheets" },
-];
+type RecordingPanelProps = {
+  processId: string;
+  hasVideo: boolean;
+  timestamps: RecordingTimestamp[];
+};
 
-export function RecordingPanel() {
+const AUTO_SCROLL_DEBOUNCE_MS = 250;
+
+export function RecordingPanel({
+  processId,
+  hasVideo,
+  timestamps,
+}: RecordingPanelProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const timestampRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const lastAutoScrollRef = useRef<{ id: string | null; at: number }>({
+    id: null,
+    at: 0,
+  });
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentSeconds, setCurrentSeconds] = useState(0);
+
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurrentSeconds(0);
+    timestampRefs.current.clear();
+    lastAutoScrollRef.current = { id: null, at: 0 };
+  }, [processId]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const syncFromVideo = () => {
+      setCurrentSeconds(video.currentTime || 0);
+    };
+
+    const onPlay = () => {
+      setIsPlaying(true);
+      syncFromVideo();
+    };
+    const onPause = () => {
+      setIsPlaying(false);
+      syncFromVideo();
+    };
+    const onTimeUpdate = () => syncFromVideo();
+    const onEnded = () => {
+      setIsPlaying(false);
+      syncFromVideo();
+    };
+
+    video.addEventListener("play", onPlay);
+    video.addEventListener("pause", onPause);
+    video.addEventListener("timeupdate", onTimeUpdate);
+    video.addEventListener("ended", onEnded);
+
+    return () => {
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("timeupdate", onTimeUpdate);
+      video.removeEventListener("ended", onEnded);
+    };
+  }, [processId]);
+
+  const jumpTo = (seconds: number) => {
+    const video = videoRef.current;
+    if (!video || !hasVideo) return;
+
+    video.currentTime = Math.max(0, Math.min(video.duration || seconds, seconds));
+    setCurrentSeconds(video.currentTime);
+  };
+
+  const currentMs = Math.max(0, Math.trunc(currentSeconds * 1000));
+  const activeTimestampId = useMemo(() => findActiveTimestampId(timestamps, currentMs), [timestamps, currentMs]);
+
+  useEffect(() => {
+    if (!isPlaying || !activeTimestampId) return;
+    const row = timestampRefs.current.get(activeTimestampId);
+    if (!row) return;
+
+    const now = Date.now();
+    const last = lastAutoScrollRef.current;
+    if (last.id === activeTimestampId && now - last.at < AUTO_SCROLL_DEBOUNCE_MS) {
+      return;
+    }
+
+    row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    lastAutoScrollRef.current = { id: activeTimestampId, at: now };
+  }, [activeTimestampId, isPlaying]);
+
   return (
     <div className={styles.panel}>
-      <div className={styles.header}>
-        <span className={styles.label}>Original Recording</span>
-      </div>
-
-      <div className={styles.videoPlayer}>
-        <div className={styles.playOverlay}>
-          <div className={styles.playBtn}>
-            <Play size={24} fill="white" color="white" />
-          </div>
-          <span className={styles.playText}>Click to play recording</span>
+      <div className={styles.fixedTop}>
+        <div className={styles.header}>
+          <span className={styles.label}>Original Recording</span>
         </div>
-      </div>
 
-      <div className={styles.progressBarBg}>
-        <div className={styles.progressBarFill} style={{ width: "35%" }} />
-      </div>
-
-      <div className={styles.controls}>
-        <div className={styles.controlsLeft}>
-          <button className={styles.controlBtn}>
-            <SkipBack size={14} />
-          </button>
-          <button className={styles.controlBtnPlay}>
-            <Play size={16} fill="currentColor" />
-          </button>
-          <button className={styles.controlBtn}>
-            <SkipForward size={14} />
-          </button>
-          <span className={styles.timeDisplay}>1:24 / 3:42</span>
-        </div>
-        <div className={styles.controlsRight}>
-          <button className={styles.controlBtn}>
-            <Volume2 size={14} />
-          </button>
-          <button className={styles.controlBtn}>
-            <Maximize2 size={14} />
-          </button>
+        <div
+          className={`${styles.videoPlayer} ${hasVideo ? styles.videoPlayerWithVideo : styles.videoPlayerPlaceholder}`}
+        >
+          {hasVideo ? (
+            <video
+              ref={videoRef}
+              className={styles.videoNative}
+              src={`/api/process/${encodeURIComponent(processId)}/video`}
+              preload="metadata"
+              playsInline
+              controls
+            />
+          ) : (
+            <div className={styles.playOverlay}>
+              <div className={styles.playBtn}>
+                <Play size={24} fill="white" color="white" />
+              </div>
+              <span className={styles.playText}>No video available</span>
+            </div>
+          )}
         </div>
       </div>
 
       <div className={styles.timestamps}>
         <span className={styles.timestampsLabel}>TIMESTAMPS</span>
-        {TIMESTAMPS.map((ts) => (
-          <div key={ts.time} className={styles.tsItem}>
-            <span className={styles.tsTime}>{ts.time}</span>
-            <span className={styles.tsLabel}>{ts.label}</span>
-          </div>
-        ))}
+        {timestamps.length > 0 ? (
+          timestamps.map((ts) => (
+            <button
+              key={ts.id}
+              type="button"
+              className={`${styles.tsItem} ${activeTimestampId === ts.id ? styles.tsItemActive : ""}`}
+              onClick={() => jumpTo(ts.startMs / 1000)}
+              ref={(node) => {
+                if (node) {
+                  timestampRefs.current.set(ts.id, node);
+                } else {
+                  timestampRefs.current.delete(ts.id);
+                }
+              }}
+            >
+              <span className={styles.tsTime}>{ts.timeLabel}</span>
+              <OverflowMarquee className={styles.tsLabel}>{ts.label}</OverflowMarquee>
+            </button>
+          ))
+        ) : (
+          <span className={styles.emptyTimestamps}>No captured actions</span>
+        )}
       </div>
     </div>
   );

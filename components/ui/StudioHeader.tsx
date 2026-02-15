@@ -9,6 +9,12 @@ type StudioHeaderProps = {
   onTitleChange?: (title: string) => void;
   connectionStatus?: "connected" | "partial" | "disconnected";
   connectionCount?: { connected: number; total: number };
+  onBack?: () => void;
+  onExport?: () => void;
+  onSaveDraft?: () => void;
+  onRunWorkflow?: () => void;
+  runDisabled?: boolean;
+  runLabel?: string;
 };
 
 export function StudioHeader({
@@ -16,6 +22,12 @@ export function StudioHeader({
   onTitleChange,
   connectionStatus = "partial",
   connectionCount = { connected: 2, total: 3 },
+  onBack,
+  onExport,
+  onSaveDraft,
+  onRunWorkflow,
+  runDisabled = false,
+  runLabel = "Run Workflow",
 }: StudioHeaderProps) {
   const router = useRouter();
 
@@ -24,7 +36,13 @@ export function StudioHeader({
       <div className={styles.left}>
         <button
           className={styles.backBtn}
-          onClick={() => router.push("/dashboard")}
+          onClick={() => {
+            if (onBack) {
+              onBack();
+              return;
+            }
+            router.push("/start");
+          }}
           aria-label="Go back"
         >
           <ArrowLeft size={18} />
@@ -45,17 +63,17 @@ export function StudioHeader({
         )}
       </div>
       <div className={styles.right}>
-        <button className={styles.secondaryBtn}>
+        <button className={styles.secondaryBtn} onClick={onExport} type="button">
           <Download size={14} />
           <span>Export</span>
         </button>
-        <button className={styles.secondaryBtn}>
+        <button className={styles.secondaryBtn} onClick={onSaveDraft} type="button">
           <Save size={14} />
           <span>Save draft</span>
         </button>
-        <button className={styles.primaryBtn}>
+        <button className={styles.primaryBtn} onClick={onRunWorkflow} disabled={runDisabled} type="button">
           <Play size={14} fill="white" />
-          <span>Run Workflow</span>
+          <span>{runLabel}</span>
         </button>
       </div>
     </header>

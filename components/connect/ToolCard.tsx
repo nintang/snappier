@@ -4,14 +4,26 @@ import { Check } from "lucide-react";
 import styles from "./ConnectionGate.module.css";
 
 type ToolCardProps = {
+  id: string;
   name: string;
   category: string;
   description: string;
   icon: string;
   connected: boolean;
+  onConnect?: (toolId: string) => void;
+  connectDisabled?: boolean;
 };
 
-export function ToolCard({ name, category, description, icon, connected }: ToolCardProps) {
+export function ToolCard({
+  id,
+  name,
+  category,
+  description,
+  icon,
+  connected,
+  onConnect,
+  connectDisabled = false,
+}: ToolCardProps) {
   return (
     <div className={`${styles.toolCard} ${!connected ? styles.toolCardPending : ""}`}>
       <div className={styles.toolIcon}>{icon}</div>
@@ -28,7 +40,14 @@ export function ToolCard({ name, category, description, icon, connected }: ToolC
           Connected
         </span>
       ) : (
-        <button className={styles.connectBtn}>Connect</button>
+        <button
+          className={styles.connectBtn}
+          type="button"
+          onClick={() => onConnect?.(id)}
+          disabled={connectDisabled}
+        >
+          Connect
+        </button>
       )}
     </div>
   );

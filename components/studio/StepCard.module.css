@@ -41,21 +41,77 @@
 .info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
 }
 
-.kind {
+/* Kind chip — colored pill for the action type */
+.kindChip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
   font-size: 11px;
-  font-weight: 500;
-  color: var(--color-stone-400);
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
+.kindNavigate {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.kindClick {
+  background: #fce7f3;
+  color: #be185d;
+}
+
+.kindType {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.kindSearch {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.kindSubmit {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.kindSwitchTab {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+.kindAction {
+  background: var(--color-stone-100);
+  color: var(--color-stone-600);
+}
+
+/* Description text with inline data chips */
 .desc {
   font-size: 14px;
   font-weight: 500;
-  color: var(--color-stone-900);
+  color: var(--color-stone-700);
+  line-height: 1.5;
+}
+
+/* Inline data chip for quoted values — dark/inverted for contrast */
+.dataChip {
+  display: inline;
+  background: var(--color-stone-800);
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  letter-spacing: 0.01em;
 }
 
 .actions {

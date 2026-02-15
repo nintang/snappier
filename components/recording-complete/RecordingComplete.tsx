@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CircleCheck, Clock, MousePointerClick, Plug, ArrowRight, Play, RotateCcw } from "lucide-react";
+import { useState } from "react";
+import { Clock, MousePointerClick, Plug, ArrowRight, Play, RotateCcw } from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
 import styles from "./RecordingComplete.module.css";
 
@@ -22,32 +23,60 @@ export function RecordingComplete({
   hasVideo,
 }: RecordingCompleteProps) {
   const router = useRouter();
+  const [isDiscarding, setIsDiscarding] = useState(false);
+  const [discardError, setDiscardError] = useState<string | null>(null);
+
+  const handleProcessRecording = () => {
+    router.push(`/studio/${encodeURIComponent(processId)}`);
+  };
+
+  const handleRerecord = () => {
+    router.push("/start");
+  };
+
+  const handleDiscard = async () => {
+    if (isDiscarding) return;
+
+    const confirmed = window.confirm("Discard this recording? This cannot be undone.");
+    if (!confirmed) return;
+
+    setIsDiscarding(true);
+    setDiscardError(null);
+
+    try {
+      const response = await fetch(`/api/process/${encodeURIComponent(processId)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        throw new Error(`Discard failed (${response.status})`);
+      }
+      router.push("/start");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to discard recording.";
+      setDiscardError(message);
+      setIsDiscarding(false);
+    }
+  };
 
   return (
     <div className={styles.page}>
-      <AppHeader activeNav="dashboard" />
+      <AppHeader activeNav="start" />
 
       <section className={styles.body}>
-        <div className={styles.successBadge}>
-          <CircleCheck size={14} />
-          <span>Recording Captured</span>
-        </div>
-
         <h1 className={styles.title}>Review your recording</h1>
         <p className={styles.subtitle}>
           Preview your captured workflow before processing it into automated steps.
         </p>
 
-        <div className={styles.videoContainer}>
-          {hasVideo ? (
-            <>
-              <video
-                className={styles.video}
-                src={`/api/process/${encodeURIComponent(processId)}/video`}
-                controls
-              />
-            </>
-          ) : (
+        {hasVideo ? (
+          <video
+            className={styles.videoNative}
+            src={`/api/process/${encodeURIComponent(processId)}/video`}
+            controls
+            preload="metadata"
+          />
+        ) : (
+          <div className={`${styles.videoContainer} ${styles.videoContainerPlaceholder}`}>
             <div className={styles.videoPlaceholder}>
               <div className={styles.playOverlay}>
                 <div className={styles.playBtn}>
@@ -56,8 +85,8 @@ export function RecordingComplete({
               </div>
               <span className={styles.videoPlaceholderText}>No video available</span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className={styles.metaRow}>
           <div className={styles.metaCard}>
@@ -86,16 +115,20 @@ export function RecordingComplete({
         <div className={styles.ctaRow}>
           <button
             className={styles.ctaPrimary}
-            onClick={() => router.push(`/studio/${encodeURIComponent(processId)}`)}
+            onClick={handleProcessRecording}
+            disabled={isDiscarding}
           >
             Process Recording
           </button>
-          <button className={styles.ctaSecondary}>
+          <button className={styles.ctaSecondary} onClick={handleRerecord} disabled={isDiscarding}>
             <RotateCcw size={14} />
             <span>Re-record</span>
           </button>
-          <button className={styles.ctaGhost}>Discard</button>
+          <button className={styles.ctaGhost} onClick={handleDiscard} disabled={isDiscarding}>
+            {isDiscarding ? "Discarding..." : "Discard"}
+          </button>
         </div>
+        {discardError && <p className={styles.errorText}>{discardError}</p>}
 
         {toolCount > 0 && (
           <Link href={`/connect/${encodeURIComponent(processId)}`} className={styles.connectionHint}>

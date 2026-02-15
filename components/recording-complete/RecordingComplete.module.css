@@ -1,26 +1,22 @@
 .page {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   background: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .body {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 32px;
-  padding: 48px 80px;
-}
-
-.successBadge {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-radius: 20px;
-  background: var(--color-success-bg);
-  color: var(--color-success);
-  font-size: 12px;
-  font-weight: 600;
+  justify-content: center;
+  gap: clamp(10px, 1.8vh, 16px);
+  padding: clamp(10px, 2vh, 20px) clamp(16px, 5vw, 64px);
+  overflow: hidden;
 }
 
 .title {
@@ -36,28 +32,39 @@
   font-size: 15px;
   color: var(--color-stone-500);
   text-align: center;
-  max-width: 480px;
+  max-width: 560px;
   margin: 0;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .videoContainer {
-  width: 760px;
+  width: min(100%, 760px);
   max-width: 100%;
   border-radius: var(--radius-xl);
   overflow: hidden;
   border: 1px solid var(--color-stone-200);
+}
+
+.videoContainerPlaceholder {
+  aspect-ratio: 16 / 9;
+  max-height: min(40dvh, 340px);
   background: var(--color-stone-900);
 }
 
-.video {
-  width: 100%;
+.videoNative {
+  width: min(100%, 760px);
+  max-width: 100%;
+  height: auto;
+  max-height: min(50dvh, 420px);
   display: block;
+  margin: 0 auto;
+  border-radius: 10px;
+  border: 1px solid var(--color-stone-200);
 }
 
 .videoPlaceholder {
   width: 100%;
-  height: 428px;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -91,7 +98,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
   width: 760px;
   max-width: 100%;
 }
@@ -99,8 +106,8 @@
 .metaCard {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
+  gap: 8px;
+  padding: 8px 12px;
   border-radius: var(--radius-lg);
   background: var(--color-bg-white);
   border: 1px solid var(--color-stone-200);
@@ -114,7 +121,7 @@
 }
 
 .metaValue {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--color-stone-900);
 }
@@ -127,11 +134,13 @@
 .ctaRow {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .ctaPrimary {
-  padding: 16px 36px;
+  padding: 12px 28px;
   border-radius: var(--radius-lg);
   background: var(--color-primary);
   color: white;
@@ -148,7 +157,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 16px 28px;
+  padding: 12px 22px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-stone-300);
   color: var(--color-stone-600);
@@ -171,11 +180,25 @@
   color: var(--color-stone-600);
 }
 
+.ctaPrimary:disabled,
+.ctaSecondary:disabled,
+.ctaGhost:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.errorText {
+  margin: 0;
+  color: var(--color-error);
+  font-size: 13px;
+  text-align: center;
+}
+
 .connectionHint {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 20px;
+  padding: 10px 16px;
   border-radius: var(--radius-lg);
   background: var(--color-primary-light);
   border: 1px solid var(--color-primary-border);
@@ -199,11 +222,17 @@
 
 @media (max-width: 980px) {
   .body {
-    padding: 32px 24px;
+    padding: 20px 16px;
+    overflow-y: auto;
   }
 
   .videoContainer {
     width: 100%;
+  }
+
+  .videoNative,
+  .videoContainerPlaceholder {
+    max-height: min(40dvh, 300px);
   }
 
   .metaRow {
@@ -213,5 +242,26 @@
 
   .title {
     font-size: 26px;
+  }
+}
+
+@media (max-height: 820px) {
+  .body {
+    gap: 10px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .videoNative,
+  .videoContainerPlaceholder {
+    max-height: min(40dvh, 320px);
+  }
+
+  .ctaPrimary {
+    padding: 10px 24px;
+  }
+
+  .ctaSecondary {
+    padding: 10px 20px;
   }
 }

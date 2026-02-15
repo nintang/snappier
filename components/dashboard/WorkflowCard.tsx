@@ -34,7 +34,7 @@ export function WorkflowCard({
   const Icon = ICONS[icon];
 
   return (
-    <Link href={`/studio/${id}`} className={styles.workflowCard}>
+    <Link href={`/studio/${encodeURIComponent(id)}`} className={styles.workflowCard}>
       <div className={styles.wfThumb} style={{ background: iconBg }}>
         <Icon size={24} color={iconColor} />
       </div>

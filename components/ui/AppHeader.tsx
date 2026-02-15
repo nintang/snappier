@@ -5,14 +5,14 @@ import { Search, Bell } from "lucide-react";
 import styles from "./AppHeader.module.css";
 
 type AppHeaderProps = {
-  activeNav: "dashboard" | "studio" | "runs";
+  activeNav: "start" | "studio" | "runs";
 };
 
 export function AppHeader({ activeNav }: AppHeaderProps) {
   return (
     <header className={styles.header}>
       <div className={styles.left}>
-        <Link href="/dashboard" className={styles.logoArea}>
+        <Link href="/start" className={styles.logoArea}>
           <div className={styles.logoMark}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
               <path d="M3 8L7 4L11 8L7 12L3 8Z" fill="white" />
@@ -22,13 +22,13 @@ export function AppHeader({ activeNav }: AppHeaderProps) {
         </Link>
         <nav className={styles.nav}>
           <Link
-            href="/dashboard"
-            className={`${styles.navLink} ${activeNav === "dashboard" ? styles.navLinkActive : ""}`}
+            href="/start"
+            className={`${styles.navLink} ${activeNav === "start" ? styles.navLinkActive : ""}`}
           >
-            Dashboard
+            Start
           </Link>
           <Link
-            href="/studio/demo"
+            href="/runs"
             className={`${styles.navLink} ${activeNav === "studio" ? styles.navLinkActive : ""}`}
           >
             Studio
