@@ -6,7 +6,7 @@ import {
   buildWorkflowSteps,
   type WorkflowStep,
 } from "@/lib/process-presenter";
-import { deriveToolkitSlugsFromUrls, detectToolsForProcess } from "@/lib/tools";
+import { deriveToolkitSlugsFromUrls, getToolkitCatalogForLLM, detectToolsForProcess } from "@/lib/tools";
 import type { ProcessPayload, ProcessActivity } from "@/lib/process-store";
 import {
   validateGeneratedWorkflowModel,
@@ -397,6 +397,62 @@ const intentSummarySchema = z.object({
     .default([])
     .describe("Examples of low-level browser events intentionally removed."),
 });
+
+// ---------------------------------------------------------------------------
+// LLM-based toolkit selection
+// ---------------------------------------------------------------------------
+
+const toolkitSelectionSchema = z.object({
+  toolkitSlugs: z
+    .array(z.string())
+    .describe("Toolkit slugs from the catalog that are needed to automate this recording via API calls."),
+});
+
+/**
+ * Use a fast LLM to pick relevant toolkit slugs from the full Composio catalog
+ * based on the user's recording steps. This catches intent-based matches that
+ * URL-pattern matching misses (e.g., user searched on google.com → needs tavily).
+ */
+async function deriveToolkitSlugsWithLLM(
+  stepDescriptions: string[],
+  apiKey: string,
+): Promise<string[]> {
+  try {
+    const catalog = await getToolkitCatalogForLLM();
+    if (catalog.length === 0) return [];
+
+    const gateway = createGateway({ apiKey });
+    const { object } = await generateObject({
+      model: gateway(resolveWorkflowPlannerModel()),
+      schema: toolkitSelectionSchema,
+      system: `You select API toolkits needed to automate a browser recording.
+
+Given the user's recorded browser steps and a catalog of available API toolkits, pick the toolkits whose APIs can replace what the user did manually in the browser.
+
+Rules:
+- Pick 2-6 toolkits max.
+- If the user searched on Google/Bing/etc., include web search toolkits (e.g. tavily, firecrawl, exa).
+- If the user read/copied content from a webpage, include web extraction toolkits (e.g. tavily, firecrawl).
+- If the user wrote to Google Docs/Sheets/Slides, include the corresponding Google toolkit.
+- If the user interacted with a specific service (LinkedIn, Slack, Gmail, etc.), include that toolkit.
+- Only return slugs that exist in the provided catalog.`,
+      prompt: `## Recorded Browser Steps
+${stepDescriptions.map((d, i) => `${i + 1}. ${d}`).join("\n")}
+
+## Available Toolkit Catalog
+${catalog.map((t) => `- ${t.slug}: ${t.name} — ${t.description}`).join("\n")}`,
+      temperature: 0,
+      maxOutputTokens: 256,
+    });
+
+    // Filter to only slugs that actually exist in the catalog
+    const validSlugs = new Set(catalog.map((t) => t.slug));
+    return object.toolkitSlugs.filter((s) => validSlugs.has(s));
+  } catch (error) {
+    console.error("[workflow-planner] LLM toolkit selection failed:", error);
+    return [];
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Dynamic Composio tool fetching (per-step search + URL-derived toolkits)
@@ -911,9 +967,16 @@ ${JSON.stringify(summarySteps, null, 2)}`,
     payload.trace?.deterministicPlan?.steps.length ?? 0;
   const detectedTools = await detectToolsForProcess(payload);
 
-  // Dynamic toolkit discovery from URLs
+  // Dynamic toolkit discovery: URLs + LLM intent analysis
   const urls = collectProcessUrls(payload);
-  const toolkitSlugs = await deriveToolkitSlugsFromUrls(urls);
+  const urlSlugs = await deriveToolkitSlugsFromUrls(urls);
+  const intentSlugs = apiKey
+    ? await deriveToolkitSlugsWithLLM(
+        summarySteps.map((s) => s.description),
+        apiKey,
+      )
+    : [];
+  const toolkitSlugs = Array.from(new Set([...urlSlugs, ...intentSlugs]));
 
   if (summarySteps.length === 0) {
     return {
