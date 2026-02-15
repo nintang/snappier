@@ -90,15 +90,10 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
     let loadedAny = false;
 
     try {
-      const [toolkitsRes, connectionsRes, detectedRes] = await Promise.all([
+      const [toolkitsRes, connectionsRes] = await Promise.all([
         fetch("/api/toolkits", { cache: "no-store" }),
         fetch("/api/connections/all", { cache: "no-store" }),
-        globalMode
-          ? Promise.resolve(undefined)
-          : fetch(`/api/process/${encodeURIComponent(workflowId)}/detected-tools`, {
-              cache: "no-store",
-            }),
-      ]) as [Response, Response, Response | undefined];
+      ]) as [Response, Response];
 
       if (toolkitsRes.ok) {
         const body = (await toolkitsRes.json()) as { toolkits?: ToolkitItem[] };
@@ -118,20 +113,8 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
         setConnectedSlugs(new Set());
       }
 
-      if (!detectedRes) {
-        setDetectedTools([]);
-      } else if (detectedRes.ok) {
-        const body = (await detectedRes.json()) as { tools?: DetectedTool[] };
-        const tools = Array.isArray(body.tools) ? body.tools : [];
-        setDetectedTools(tools);
-        loadedAny = true;
-      } else if (detectedRes.status === 404) {
-        warnings.push("Recording not found. Showing your global integrations instead.");
-        setDetectedTools([]);
-      } else {
-        warnings.push("Unable to load tools detected from this recording.");
-        setDetectedTools([]);
-      }
+      // Tool suggestions should only appear in the AI task summary view, not on the connections screen.
+      setDetectedTools([]);
 
       if (!loadedAny) {
         setLoadState("error");
@@ -145,7 +128,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
       setLoadState("error");
       setLoadError(error instanceof Error ? error.message : "Unable to load integrations.");
     }
-  }, [globalMode, workflowId]);
+  }, []);
 
   useEffect(() => {
     void loadIntegrations();

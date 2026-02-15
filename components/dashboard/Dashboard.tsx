@@ -552,14 +552,20 @@ export function Dashboard() {
                         className={styles.workflowRecordingCard}
                       >
                         <div className={styles.workflowRecordingVideoWrap}>
-                          <video
-                            className={styles.workflowRecordingVideo}
-                            src={`/api/process/${encodeURIComponent(recording.id)}/video`}
-                            controls
-                            preload="metadata"
-                            playsInline
-                            aria-label={`${recording.workflow} recording preview`}
-                          />
+                          {recording.hasVideo ? (
+                            <video
+                              className={styles.workflowRecordingVideo}
+                              src={`/api/process/${encodeURIComponent(recording.id)}/video`}
+                              controls
+                              preload="metadata"
+                              playsInline
+                              aria-label={`${recording.workflow} recording preview`}
+                            />
+                          ) : (
+                            <div className={styles.workflowRecordingVideoFallback}>
+                              <p className={styles.workflowRecordingVideoFallbackText}>No video available</p>
+                            </div>
+                          )}
                         </div>
                         <div className={styles.workflowRecordingBody}>
                           <h3 className={styles.workflowRecordingTitle}>{recording.workflow}</h3>

@@ -200,6 +200,10 @@ async function deleteVideoFile(fileName: string, ownerId?: string | null) {
   const safeFileName = fileName.split("/").pop() || "";
   if (!safeFileName) return;
   await storage.delete(getVideoKey(safeFileName, ownerId));
+  // Best-effort cleanup for legacy unscoped blobs.
+  if (ownerId) {
+    await storage.delete(getVideoKey(safeFileName, null));
+  }
 }
 
 export async function saveProcessResult(id: string, payload: ProcessPayload, ownerId?: string | null) {
@@ -1618,7 +1622,12 @@ export async function getProcessVideoData(id: string, ownerId?: string | null) {
   const payload = await getProcessResult(id, ownerId);
   if (!payload?.video) return null;
   try {
-    const bytes = await storage.getBinary(getVideoKey(payload.video.fileName, ownerId));
+    let bytes = await storage.getBinary(getVideoKey(payload.video.fileName, ownerId));
+    // Backwards-compat: older recordings may have stored video blobs without an owner scope,
+    // even if the process JSON is now namespaced. Fall back to the global key.
+    if (!bytes && ownerId) {
+      bytes = await storage.getBinary(getVideoKey(payload.video.fileName, null));
+    }
     if (!bytes) return null;
     return {
       mimeType: payload.video.mimeType || "video/webm",

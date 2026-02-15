@@ -45,6 +45,12 @@ function normalizeSizeBytes(input: unknown): number | null {
 }
 
 function isR2Configured() {
+  // Keep local-only demos self-contained unless explicitly opting into R2.
+  // This mirrors lib/storage-backend.ts so direct uploads don't produce
+  // process records that reference R2 objects the app won't read back.
+  if (process.env.NODE_ENV !== "production" && process.env.USE_R2 !== "1") {
+    return false;
+  }
   return Boolean(
     process.env.R2_ACCOUNT_ID &&
       process.env.R2_ACCESS_KEY_ID &&
@@ -72,7 +78,12 @@ export async function POST(request: Request) {
 
   if (!isR2Configured()) {
     return NextResponse.json(
-      { error: "Direct upload is unavailable. R2 storage is not configured." },
+      {
+        error:
+          process.env.NODE_ENV !== "production" && process.env.USE_R2 !== "1"
+            ? "Direct upload is unavailable. Set USE_R2=1 (and R2_* env vars) to enable R2 storage in development."
+            : "Direct upload is unavailable. R2 storage is not configured.",
+      },
       { status: 503 }
     );
   }

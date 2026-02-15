@@ -4,6 +4,9 @@ const isPublicRoute = createRouteMatcher([
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/api/connections/callback(.*)",
+  // Demo-friendly: allow viewing run history without auth.
+  "/runs(.*)",
+  "/api/runs(.*)",
 ]);
 
 export default clerkMiddleware(async (auth, req) => {

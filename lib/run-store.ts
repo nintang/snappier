@@ -146,6 +146,198 @@ function isTerminalStatus(status: RunStatus) {
   return status === "succeeded" || status === "failed" || status === "cancelled";
 }
 
+async function seedDemoRunsIfEmpty(): Promise<void> {
+  if (process.env.NODE_ENV === "production") return;
+  if (process.env.SEED_DEMO_RUNS === "0") return;
+
+  const existing = await storage.list("runs/");
+  if (existing.some((key) => key.endsWith(".json"))) return;
+
+  const now = Date.now();
+  const iso = (msOffset: number) => new Date(now + msOffset).toISOString();
+
+  const demoRuns: RunRecord[] = [
+    {
+      id: randomUUID(),
+      processId: "demo-checkout-flow",
+      workflow: "Buy TreeHacks merch (demo)",
+      source: "browser",
+      engine: "composio",
+      status: "succeeded",
+      createdAt: iso(-1000 * 60 * 45),
+      startedAt: iso(-1000 * 60 * 44),
+      completedAt: iso(-1000 * 60 * 43),
+      durationMs: 62_000,
+      sessionId: "demo-session-001",
+      sessionUrl: "https://example.com/sessions/demo-session-001",
+      errorSummary: null,
+      steps: [
+        {
+          stepId: "open-site",
+          type: "navigation",
+          label: "Open store homepage",
+          status: "succeeded",
+          startedAt: iso(-1000 * 60 * 44),
+          completedAt: iso(-1000 * 60 * 44 + 8000),
+          selector: null,
+          tabId: 1,
+          error: null,
+        },
+        {
+          stepId: "search",
+          type: "action",
+          label: "Search for 'TreeHacks hoodie'",
+          status: "succeeded",
+          startedAt: iso(-1000 * 60 * 44 + 9000),
+          completedAt: iso(-1000 * 60 * 44 + 17000),
+          selector: "input[name='q']",
+          tabId: 1,
+          error: null,
+        },
+        {
+          stepId: "add-to-cart",
+          type: "action",
+          label: "Add hoodie to cart",
+          status: "succeeded",
+          startedAt: iso(-1000 * 60 * 44 + 18000),
+          completedAt: iso(-1000 * 60 * 44 + 32000),
+          selector: "[data-testid='add-to-cart']",
+          tabId: 1,
+          error: null,
+        },
+        {
+          stepId: "checkout",
+          type: "action",
+          label: "Complete checkout",
+          status: "succeeded",
+          startedAt: iso(-1000 * 60 * 44 + 33000),
+          completedAt: iso(-1000 * 60 * 43),
+          selector: "[data-testid='checkout']",
+          tabId: 1,
+          error: null,
+        },
+      ],
+      logs: [
+        `[${iso(-1000 * 60 * 44)}] Demo run started.`,
+        `[${iso(-1000 * 60 * 43)}] Payment confirmed.`,
+        `[${iso(-1000 * 60 * 43)}] Demo run succeeded.`,
+      ],
+    },
+    {
+      id: randomUUID(),
+      processId: "demo-gmail-triage",
+      workflow: "Triage inbox (demo)",
+      source: "browser",
+      engine: "deterministic",
+      status: "failed",
+      createdAt: iso(-1000 * 60 * 18),
+      startedAt: iso(-1000 * 60 * 17),
+      completedAt: iso(-1000 * 60 * 16),
+      durationMs: 58_000,
+      sessionId: "demo-session-002",
+      sessionUrl: "https://example.com/sessions/demo-session-002",
+      errorSummary: "Login blocked by 2FA prompt",
+      steps: [
+        {
+          stepId: "open-gmail",
+          type: "navigation",
+          label: "Open Gmail",
+          status: "succeeded",
+          startedAt: iso(-1000 * 60 * 17),
+          completedAt: iso(-1000 * 60 * 17 + 9000),
+          selector: null,
+          tabId: 1,
+          error: null,
+        },
+        {
+          stepId: "sign-in",
+          type: "action",
+          label: "Sign in",
+          status: "failed",
+          startedAt: iso(-1000 * 60 * 17 + 10_000),
+          completedAt: iso(-1000 * 60 * 16),
+          selector: "input[type='email']",
+          tabId: 1,
+          error: "2FA challenge required; automation cannot proceed.",
+        },
+        {
+          stepId: "label",
+          type: "action",
+          label: "Apply 'Needs reply' label",
+          status: "skipped",
+          startedAt: null,
+          completedAt: iso(-1000 * 60 * 16),
+          selector: null,
+          tabId: 1,
+          error: null,
+        },
+      ],
+      logs: [
+        `[${iso(-1000 * 60 * 17)}] Demo run started.`,
+        `[${iso(-1000 * 60 * 16)}] Error: Login blocked by 2FA prompt`,
+      ],
+    },
+    {
+      id: randomUUID(),
+      processId: "demo-calendar-booking",
+      workflow: "Book a coffee chat (demo)",
+      source: "browser",
+      engine: "semantic",
+      status: "running",
+      createdAt: iso(-1000 * 60 * 3),
+      startedAt: iso(-1000 * 60 * 2),
+      completedAt: null,
+      durationMs: null,
+      sessionId: "demo-session-003",
+      sessionUrl: "https://example.com/sessions/demo-session-003",
+      errorSummary: null,
+      steps: [
+        {
+          stepId: "open-calendar",
+          type: "navigation",
+          label: "Open calendar link",
+          status: "succeeded",
+          startedAt: iso(-1000 * 60 * 2),
+          completedAt: iso(-1000 * 60 * 2 + 6000),
+          selector: null,
+          tabId: 1,
+          error: null,
+        },
+        {
+          stepId: "pick-time",
+          type: "action",
+          label: "Pick next available 30 min slot",
+          status: "running",
+          startedAt: iso(-1000 * 60 * 2 + 7000),
+          completedAt: null,
+          selector: "[data-testid='timeslot']",
+          tabId: 1,
+          error: null,
+        },
+        {
+          stepId: "confirm",
+          type: "action",
+          label: "Confirm booking",
+          status: "pending",
+          startedAt: null,
+          completedAt: null,
+          selector: "[data-testid='confirm']",
+          tabId: 1,
+          error: null,
+        },
+      ],
+      logs: [
+        `[${iso(-1000 * 60 * 2)}] Demo run started.`,
+        `[${iso(-1000 * 60)}] Waiting for available slots to load...`,
+      ],
+    },
+  ];
+
+  await Promise.all(
+    demoRuns.map((run) => storage.putText(getRunKey(run.id), JSON.stringify(run))),
+  );
+}
+
 export async function createRun(input: {
   processId: string;
   workflow: string;
@@ -215,7 +407,11 @@ export async function updateRun(
 export async function listRuns(limit = 100): Promise<RunRecord[]> {
   const normalizedLimit = Number.isFinite(limit) ? Math.min(500, Math.max(1, Math.trunc(limit))) : 100;
 
-  const keys = await storage.list("runs/");
+  let keys = await storage.list("runs/");
+  if (!keys.some((key) => key.endsWith(".json"))) {
+    await seedDemoRunsIfEmpty();
+    keys = await storage.list("runs/");
+  }
   const ids = keys
     .filter((key) => key.endsWith(".json"))
     .map((key) => key.slice("runs/".length, -".json".length))

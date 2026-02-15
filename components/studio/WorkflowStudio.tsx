@@ -311,10 +311,13 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const analysis: ProcessAnalysisState | null = processData?.analysis ?? null;
 
   useEffect(() => {
-    if (!generatedWorkflow) return;
-    if (generatedWorkflow.nodes.length === 0) return;
+    if (panelMode !== "summary") {
+      // Only show tool suggestions when the user is viewing the AI task summary.
+      setTools([]);
+      return;
+    }
     void loadDetectedTools();
-  }, [generatedWorkflow, loadDetectedTools]);
+  }, [panelMode, loadDetectedTools]);
 
   // Load cached connections instantly, then verify against Composio
   useEffect(() => {
