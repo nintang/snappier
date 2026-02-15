@@ -441,7 +441,7 @@ export function detectToolsFromProcess(payload: ProcessPayload, maxTools = 6): D
 }
 
 export function getConnectionStorageKey(workflowId: string) {
-  return `treehacks.connections.${workflowId}`;
+  return `snappier.connections.${workflowId}`;
 }
 
 /**

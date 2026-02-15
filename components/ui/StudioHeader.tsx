@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, Save, Play, Plug } from "lucide-react";
+import { ArrowLeft, Download, Save, Play, Plug, RotateCcw, Check } from "lucide-react";
 import styles from "./StudioHeader.module.css";
 
 type StudioHeaderProps = {
@@ -11,7 +11,8 @@ type StudioHeaderProps = {
   connectionCount?: { connected: number; total: number };
   onBack?: () => void;
   onExport?: () => void;
-  onSaveDraft?: () => void;
+  hasDraft?: boolean;
+  onResetDraft?: () => void;
   onRunWorkflow?: () => void;
   runDisabled?: boolean;
   runLabel?: string;
@@ -24,7 +25,8 @@ export function StudioHeader({
   connectionCount = { connected: 2, total: 3 },
   onBack,
   onExport,
-  onSaveDraft,
+  hasDraft = false,
+  onResetDraft,
   onRunWorkflow,
   runDisabled = false,
   runLabel = "Run Workflow",
@@ -67,10 +69,17 @@ export function StudioHeader({
           <Download size={14} />
           <span>Export</span>
         </button>
-        <button className={styles.secondaryBtn} onClick={onSaveDraft} type="button">
-          <Save size={14} />
-          <span>Save draft</span>
-        </button>
+        {hasDraft ? (
+          <button className={styles.secondaryBtn} onClick={onResetDraft} type="button" title="Discard local edits and reset to server version">
+            <RotateCcw size={14} />
+            <span>Reset</span>
+          </button>
+        ) : (
+          <span className={styles.savedIndicator}>
+            <Check size={14} />
+            <span>Saved</span>
+          </span>
+        )}
         <button className={styles.primaryBtn} onClick={onRunWorkflow} disabled={runDisabled} type="button">
           <Play size={14} fill="white" />
           <span>{runLabel}</span>

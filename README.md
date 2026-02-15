@@ -1,4 +1,6 @@
-# TreeHacks Chrome Extension + Next.js Demo
+# Snappier
+
+Record, automate, and replay browser workflows — snappier than Zapier.
 
 ## What this does
 1. Click the extension icon.
@@ -20,7 +22,7 @@ App URL: `http://localhost:3000`
 1. Go to `chrome://extensions`
 2. Enable **Developer mode**
 3. Click **Load unpacked**
-4. Choose `/Users/dn/Documents/GitHub.nosync/TreeHacks/chrome-extension`
+4. Choose the `chrome-extension` directory
 
 ## Data passing strategy
 - The extension page (`record.html`) does a `fetch` to `http://localhost:3000/api/process`.

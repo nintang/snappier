@@ -17,6 +17,7 @@ import {
   inferWorkflowName,
   type WorkflowStep,
 } from "@/lib/process-presenter";
+import { useWorkflowDraft } from "@/lib/use-workflow-draft";
 import styles from "./WorkflowStudio.module.css";
 
 const WorkflowGraph = dynamic(() => import("./WorkflowGraph").then((m) => m.WorkflowGraph), {
@@ -82,9 +83,6 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const router = useRouter();
   const [processData, setProcessData] = useState<ProcessPayload | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
-  const [title, setTitle] = useState("Recorded workflow");
-  const [activeStep, setActiveStep] = useState<string>("");
-  const [view, setView] = useState<"timeline" | "graph">("timeline");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [runStatusText, setRunStatusText] = useState("");
   const [runPending, setRunPending] = useState(false);
@@ -113,7 +111,6 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         if (canceled) return;
 
         setProcessData(payload);
-        setTitle(inferWorkflowName(payload, `Workflow ${workflowId.slice(0, 8)}`));
         setLoadState("ready");
 
         // If no AI steps yet, poll until they arrive
@@ -158,7 +155,6 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         if (canceled) return;
         if (payload.aiSteps && payload.aiSteps.length > 0) {
           setProcessData(payload);
-          setTitle(inferWorkflowName(payload, `Workflow ${workflowId.slice(0, 8)}`));
           setAiStepsLoading(false);
           clearInterval(poll);
         }
@@ -173,21 +169,18 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     };
   }, [aiStepsLoading, workflowId]);
 
-  const steps = useMemo<StepData[]>(() => {
+  const serverSteps = useMemo<StepData[]>(() => {
     if (!processData) return [];
     return buildWorkflowSteps(processData);
   }, [processData]);
 
-  useEffect(() => {
-    if (steps.length === 0) {
-      setActiveStep("");
-      return;
-    }
+  const serverTitle = useMemo(
+    () => processData ? inferWorkflowName(processData, `Workflow ${workflowId.slice(0, 8)}`) : "Recorded workflow",
+    [processData, workflowId],
+  );
 
-    if (!steps.some((step) => step.id === activeStep)) {
-      setActiveStep(steps[0].id);
-    }
-  }, [steps, activeStep]);
+  const draft = useWorkflowDraft(workflowId, serverSteps, serverTitle);
+  const { steps, title, view, activeStepId: activeStep } = draft;
 
   const tools = useMemo(() => {
     if (!processData) return [];
@@ -329,20 +322,6 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     }
   };
 
-  const handleSaveDraft = () => {
-    if (typeof window === "undefined") return;
-    const draftKey = `treehacks.draft.${workflowId}`;
-    window.localStorage.setItem(
-      draftKey,
-      JSON.stringify({
-        title,
-        updatedAt: new Date().toISOString(),
-        processId: workflowId,
-      })
-    );
-    setRunStatusText("Draft metadata saved on this device.");
-  };
-
   const handleExport = () => {
     const blob = new Blob([JSON.stringify(processData, null, 2)], {
       type: "application/json",
@@ -383,13 +362,14 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     <div className={styles.page}>
       <StudioHeader
         title={title}
-        onTitleChange={setTitle}
+        onTitleChange={draft.setTitle}
         connectionStatus={connectionStatus}
         connectionCount={{ connected: connectedCount, total: tools.length }}
         onRunWorkflow={handleRunWorkflow}
         runDisabled={runPending || isRunInFlight || hasMissingConnections || steps.length === 0}
         runLabel={runPending ? "Starting..." : isRunInFlight ? "Running..." : "Run Workflow"}
-        onSaveDraft={handleSaveDraft}
+        hasDraft={draft.hasDraft}
+        onResetDraft={draft.resetDraft}
         onExport={handleExport}
       />
 
@@ -409,6 +389,17 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           </button>
         </div>
       )}
+      {draft.isDraftStale && (
+        <div className={styles.banner}>
+          <TriangleAlert size={16} />
+          <span className={styles.bannerText}>
+            Workflow steps were updated on the server. Your local edits may be out of date.
+          </span>
+          <button className={styles.bannerBtn} onClick={draft.resetDraft}>
+            Reset to latest
+          </button>
+        </div>
+      )}
       {runStatusText && <div className={styles.runStatus}>{runStatusText}</div>}
 
       <div className={styles.body}>
@@ -421,9 +412,10 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           <StepsPanel
             steps={steps}
             activeStep={activeStep}
-            onSelectStep={setActiveStep}
+            onSelectStep={draft.setActiveStepId}
             view={view}
-            onViewChange={setView}
+            onViewChange={draft.setView}
+            onUpdateStep={draft.updateStep}
             aiLoading={aiStepsLoading}
           />
           {view === "graph" && (

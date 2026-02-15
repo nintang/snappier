@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Process Runner Demo",
+  "name": "Snappier",
   "version": "0.1.0",
-  "description": "Opens a record page, runs a process, then opens Next.js result page",
+  "description": "Record, automate, and replay browser workflows — snappier than Zapier",
   "permissions": ["tabs", "activeTab", "scripting"],
   "host_permissions": ["http://localhost:3000/*", "http://*/*", "https://*/*"],
   "externally_connectable": {

@@ -11,12 +11,13 @@ type StepsPanelProps = {
   onSelectStep: (id: string) => void;
   view: "timeline" | "graph";
   onViewChange: (view: "timeline" | "graph") => void;
+  onUpdateStep?: (id: string, patch: { description?: string; kind?: string; enabled?: boolean }) => void;
   aiLoading?: boolean;
 };
 
-export function StepsPanel({ steps, activeStep, onSelectStep, view, onViewChange, aiLoading }: StepsPanelProps) {
+export function StepsPanel({ steps, activeStep, onSelectStep, view, onViewChange, onUpdateStep, aiLoading }: StepsPanelProps) {
   return (
-    <div className={styles.panel}>
+    <div className={view === "graph" ? styles.panelCollapsed : styles.panel}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           <span className={styles.title}>AI Generated Workflow</span>
@@ -63,6 +64,7 @@ export function StepsPanel({ steps, activeStep, onSelectStep, view, onViewChange
               index={i}
               isActive={step.id === activeStep}
               onClick={() => onSelectStep(step.id)}
+              onUpdate={onUpdateStep ? (patch) => onUpdateStep(step.id, patch) : undefined}
             />
           ))}
           <button className={styles.addStep} type="button" disabled>

@@ -66,18 +66,6 @@
   gap: 16px;
 }
 
-.iconBtn {
-  color: var(--color-stone-400);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color 0.15s;
-}
-
-.iconBtn:hover {
-  color: var(--color-stone-300);
-}
-
 .avatar {
   width: 34px;
   height: 34px;

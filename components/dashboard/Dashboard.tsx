@@ -89,7 +89,7 @@ function sendExtensionMessage(
   });
 }
 
-const EXT_ID_STORAGE_KEY = "treehacks.extId";
+const EXT_ID_STORAGE_KEY = "snappier.extId";
 
 export function Dashboard() {
   const router = useRouter();
@@ -420,138 +420,140 @@ export function Dashboard() {
     <div className={styles.page}>
       <AppHeader activeNav="start" />
 
-      <section className={styles.hero}>
-        {isRecording ? (
-          <>
-            <div className={styles.recordingIndicator}>
-              <span className={styles.recordingDot} />
-              <span>Recording in progress</span>
-            </div>
-            <h1 className={styles.heroTitle}>
-              {resolution
-                ? `Recording at ${resolution.width}×${resolution.height}`
-                : "Recording..."}
-            </h1>
-            <p className={styles.heroSub}>{statusText}</p>
-            <div className={styles.ctaRow}>
-              <button className={styles.ctaStop} onClick={stopRecording}>
-                <Square size={14} fill="white" />
-                <span>Stop Recording</span>
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className={styles.heroLabel}>
-              <Sparkles size={14} />
-              <span>AI-Powered Capture</span>
-            </div>
-            <h1 className={styles.heroTitle}>What would you like to automate?</h1>
-            <p className={styles.heroSub}>
-              {recordingState === "uploading" || recordingState === "stopping"
-                ? statusText
-                : "Record a workflow in your browser or upload a recording to get started."}
-            </p>
-            <div className={styles.ctaRow}>
-              <button
-                className={styles.ctaPrimary}
-                onClick={startRecording}
-                disabled={isBusy}
-              >
-                <Video size={16} />
-                <span>
-                  {extensionAvailable === false && !isBusy
-                    ? "Record Screen"
-                    : "Record in Chrome"}
-                </span>
-              </button>
-              <button
-                className={styles.ctaSecondary}
-                disabled={isBusy}
-                onClick={() => uploadInputRef.current?.click()}
-              >
-                <Upload size={16} />
-                <span>Upload Recording</span>
-              </button>
-            </div>
-            <input
-              ref={uploadInputRef}
-              type="file"
-              accept="video/*"
-              hidden
-              onChange={handleUploadInputChange}
-            />
-            {statusText && (
-              <p className={styles.statusText}>{statusText}</p>
-            )}
-          </>
-        )}
-      </section>
-
-      <section className={styles.content}>
-        <div className={styles.workflowsSection}>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Recent Workflows</h2>
-            <Link href="/runs" className={styles.viewAll}>
-              View all →
-            </Link>
-          </div>
-          <div className={styles.workflowGrid}>
-            {recentRecordings.slice(0, 3).map((recording, index) => {
-              const preset = getWorkflowCardPreset(index);
-              return (
-                <WorkflowCard
-                  key={recording.id}
-                  id={recording.id}
-                  name={recording.workflow}
-                  description={`Source: ${recording.source}`}
-                  icon={preset.icon}
-                  iconColor={preset.iconColor}
-                  iconBg={preset.iconBg}
-                  status={recording.status === "succeeded" ? "active" : "draft"}
-                  time={formatRelativeTime(recording.completedAt)}
-                />
-              );
-            })}
-            {recentRecordings.length === 0 && (
-              <p className={styles.statusText}>
-                {recordingsError || "No workflows yet. Complete a recording to generate one."}
+      <div className={styles.main}>
+        <section className={styles.hero}>
+          {isRecording ? (
+            <>
+              <div className={styles.recordingIndicator}>
+                <span className={styles.recordingDot} />
+                <span>Recording in progress</span>
+              </div>
+              <h1 className={styles.heroTitle}>
+                {resolution
+                  ? `Recording at ${resolution.width}×${resolution.height}`
+                  : "Recording..."}
+              </h1>
+              <p className={styles.heroSub}>{statusText}</p>
+              <div className={styles.ctaRow}>
+                <button className={styles.ctaStop} onClick={stopRecording}>
+                  <Square size={14} fill="white" />
+                  <span>Stop Recording</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={styles.heroLabel}>
+                <Sparkles size={14} />
+                <span>AI-Powered Capture</span>
+              </div>
+              <h1 className={styles.heroTitle}>What would you like to automate?</h1>
+              <p className={styles.heroSub}>
+                {recordingState === "uploading" || recordingState === "stopping"
+                  ? statusText
+                  : "Record a workflow in your browser or upload a recording to get started."}
               </p>
-            )}
-          </div>
-        </div>
+              <div className={styles.ctaRow}>
+                <button
+                  className={styles.ctaPrimary}
+                  onClick={startRecording}
+                  disabled={isBusy}
+                >
+                  <Video size={15} />
+                  <span>
+                    {extensionAvailable === false && !isBusy
+                      ? "Record Screen"
+                      : "Record in Chrome"}
+                  </span>
+                </button>
+                <button
+                  className={styles.ctaSecondary}
+                  disabled={isBusy}
+                  onClick={() => uploadInputRef.current?.click()}
+                >
+                  <Upload size={15} />
+                  <span>Upload Recording</span>
+                </button>
+              </div>
+              <input
+                ref={uploadInputRef}
+                type="file"
+                accept="video/*"
+                hidden
+                onChange={handleUploadInputChange}
+              />
+              {statusText && (
+                <p className={styles.statusText}>{statusText}</p>
+              )}
+            </>
+          )}
+        </section>
 
-        <div className={styles.recordingsSection}>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Recent Recordings</h2>
-            <Link href="/runs" className={styles.viewAll}>
-              View all →
-            </Link>
+        <section className={styles.content}>
+          <div className={styles.workflowsSection}>
+            <div className={styles.sectionHeader}>
+              <h2 className={styles.sectionTitle}>Recent Workflows</h2>
+              <Link href="/runs" className={styles.viewAll}>
+                View all
+              </Link>
+            </div>
+            <div className={styles.workflowGrid}>
+              {recentRecordings.slice(0, 3).map((recording, index) => {
+                const preset = getWorkflowCardPreset(index);
+                return (
+                  <WorkflowCard
+                    key={recording.id}
+                    id={recording.id}
+                    name={recording.workflow}
+                    description={`Source: ${recording.source}`}
+                    icon={preset.icon}
+                    iconColor={preset.iconColor}
+                    iconBg={preset.iconBg}
+                    status={recording.status === "succeeded" ? "active" : "draft"}
+                    time={formatRelativeTime(recording.completedAt)}
+                  />
+                );
+              })}
+              {recentRecordings.length === 0 && (
+                <p className={styles.statusText}>
+                  {recordingsError || "No workflows yet. Complete a recording to generate one."}
+                </p>
+              )}
+            </div>
           </div>
-          <div className={styles.recordingsList}>
-            {recentRecordings.map((recording) => {
-              const statusUI = getRecordingStatusUI(recording.status);
-              const duration = formatDuration(recording.startedAt, recording.completedAt);
-              return (
-                <RecordingItem
-                  key={recording.id}
-                  id={recording.id}
-                  name={`${recording.workflow}.webm`}
-                  meta={`${duration} · ${statusUI.metaLabel}`}
-                  metaColor={statusUI.metaColor}
-                  statusColor={statusUI.statusColor}
-                  href={`/recording-complete?processId=${encodeURIComponent(recording.id)}`}
-                />
-              );
-            })}
-            {recentRecordings.length === 0 && (
-              <p className={styles.statusText}>
-                {recordingsError || "No recordings yet. Record or upload one to get started."}
-              </p>
-            )}
+
+          <div className={styles.recordingsSection}>
+            <div className={styles.sectionHeader}>
+              <h2 className={styles.sectionTitle}>Recent Recordings</h2>
+              <Link href="/runs" className={styles.viewAll}>
+                View all
+              </Link>
+            </div>
+            <div className={styles.recordingsList}>
+              {recentRecordings.map((recording) => {
+                const statusUI = getRecordingStatusUI(recording.status);
+                const duration = formatDuration(recording.startedAt, recording.completedAt);
+                return (
+                  <RecordingItem
+                    key={recording.id}
+                    id={recording.id}
+                    name={`${recording.workflow}.webm`}
+                    meta={`${duration} · ${statusUI.metaLabel}`}
+                    metaColor={statusUI.metaColor}
+                    statusColor={statusUI.statusColor}
+                    href={`/recording-complete?processId=${encodeURIComponent(recording.id)}`}
+                  />
+                );
+              })}
+              {recentRecordings.length === 0 && (
+                <p className={styles.statusText}>
+                  {recordingsError || "No recordings yet. Record or upload one to get started."}
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }
