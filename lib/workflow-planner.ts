@@ -45,6 +45,15 @@ type PlannedStep = {
   loopGroup?: string | null;
 };
 
+const DEFAULT_WORKFLOW_PLANNER_MODEL = "anthropic/claude-sonnet-4.5";
+
+function resolveWorkflowPlannerModel() {
+  const configured = process.env.WORKFLOW_PLANNER_MODEL?.trim();
+  return configured && configured.length > 0
+    ? configured
+    : DEFAULT_WORKFLOW_PLANNER_MODEL;
+}
+
 // ---------------------------------------------------------------------------
 // Utility helpers
 // ---------------------------------------------------------------------------
@@ -712,8 +721,9 @@ export async function planGeneratedWorkflow({
   if (apiKey && allTools.length > 0) {
     try {
       const gateway = createGateway({ apiKey });
+      const plannerModel = resolveWorkflowPlannerModel();
       const { object } = await generateObject({
-        model: gateway("google/gemini-3-flash"),
+        model: gateway(plannerModel),
         schema: workflowPlanSchema,
         system: `You are a workflow planner. Given a full browser recording (sequence of user actions) and a catalog of API tools, produce a workflow that reproduces what the user did via API calls.
 
