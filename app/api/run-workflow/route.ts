@@ -53,7 +53,9 @@ export async function POST(request: Request) {
 
     await appendRunLog(
       run.id,
-      `Workflow execution queued with ${summarySteps.length} summary steps and ${generatedWorkflow.nodes.length} tool steps.`
+      `Workflow execution queued with ${summarySteps.length} summary steps and ${
+        generatedWorkflow.nodes.filter((node) => node.nodeType === "action").length
+      } action step(s).`
     );
 
     void executeWorkflow({
