@@ -11,6 +11,13 @@
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*"],
+      "js": ["announce.js"],
+      "run_at": "document_start"
+    }
+  ],
   "action": {
     "default_title": "Start Process"
   }

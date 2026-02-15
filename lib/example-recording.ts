@@ -434,6 +434,327 @@ export function buildSimulatedRecordingPayload(now = new Date()): ProcessPayload
   };
 }
 
+// ---------------------------------------------------------------------------
+// Example 2: Search → Google Doc
+// Simulates a user searching the web for "TreeHacks 2025 winners", then
+// pasting the results into a new Google Doc.
+// ---------------------------------------------------------------------------
+
+const SEARCH_DOC_SESSION_ID = "session-simulated-search-to-gdoc";
+const SEARCH_DOC_TAB_ID = 601;
+
+export function buildSearchToGoogleDocPayload(now = new Date()): ProcessPayload {
+  const completedAtMs = now.getTime();
+  const startedAtMs = completedAtMs - 25_000;
+
+  const rawEvents: TraceEvent[] = [
+    {
+      eventId: "sdoc-evt-1",
+      sessionId: SEARCH_DOC_SESSION_ID,
+      type: "page.navigation",
+      timestamp: at(startedAtMs, 0),
+      elapsedMs: 0,
+      tabId: SEARCH_DOC_TAB_ID,
+      url: "https://www.google.com/",
+      pageTitle: "Google",
+      area: "navigation",
+      target: null,
+      selector: null,
+      label: null,
+      details: {
+        fromUrl: null,
+        toUrl: "https://www.google.com/",
+        trigger: "load",
+      },
+    },
+    {
+      eventId: "sdoc-evt-2",
+      sessionId: SEARCH_DOC_SESSION_ID,
+      type: "ui.input",
+      timestamp: at(startedAtMs, 3_000),
+      elapsedMs: 3000,
+      tabId: SEARCH_DOC_TAB_ID,
+      url: "https://www.google.com/",
+      pageTitle: "Google",
+      area: "main",
+      target: "textarea",
+      selector: "textarea[name='q']",
+      label: "Search",
+      details: {
+        inputType: "insertText",
+        valueLength: 24,
+        value: "TreeHacks 2025 winners",
+        selectionStart: 24,
+        selectionEnd: 24,
+        sensitive: false,
+      },
+    },
+    {
+      eventId: "sdoc-evt-3",
+      sessionId: SEARCH_DOC_SESSION_ID,
+      type: "ui.submit",
+      timestamp: at(startedAtMs, 4_500),
+      elapsedMs: 4500,
+      tabId: SEARCH_DOC_TAB_ID,
+      url: "https://www.google.com/search?q=TreeHacks+2025+winners",
+      pageTitle: "TreeHacks 2025 winners - Google Search",
+      area: "form",
+      target: "form",
+      selector: "form[role='search']",
+      label: "Search",
+      details: { method: "GET" },
+    },
+    {
+      eventId: "sdoc-evt-4",
+      sessionId: SEARCH_DOC_SESSION_ID,
+      type: "page.navigation",
+      timestamp: at(startedAtMs, 12_000),
+      elapsedMs: 12000,
+      tabId: SEARCH_DOC_TAB_ID,
+      url: "https://docs.google.com/document/d/1ABCdef/edit",
+      pageTitle: "Research Notes - Google Docs",
+      area: "navigation",
+      target: null,
+      selector: null,
+      label: null,
+      details: {
+        fromUrl: "https://www.google.com/search?q=TreeHacks+2025+winners",
+        toUrl: "https://docs.google.com/document/d/1ABCdef/edit",
+        trigger: "tab-update",
+      },
+    },
+    {
+      eventId: "sdoc-evt-5",
+      sessionId: SEARCH_DOC_SESSION_ID,
+      type: "ui.input",
+      timestamp: at(startedAtMs, 16_000),
+      elapsedMs: 16000,
+      tabId: SEARCH_DOC_TAB_ID,
+      url: "https://docs.google.com/document/d/1ABCdef/edit",
+      pageTitle: "Research Notes - Google Docs",
+      area: "main",
+      target: "div",
+      selector: "div.kix-appview-editor",
+      label: "Document body",
+      details: {
+        inputType: "insertText",
+        valueLength: 52,
+        value: "TreeHacks 2025 winners: summary of search results...",
+        selectionStart: 52,
+        selectionEnd: 52,
+        sensitive: false,
+      },
+    },
+  ];
+
+  const semanticActions: SemanticAction[] = [
+    {
+      actionId: "sdoc-action-1",
+      startMs: 3000,
+      endMs: 4600,
+      tabId: SEARCH_DOC_TAB_ID,
+      kind: "search",
+      description: 'Search Google for "TreeHacks 2025 winners"',
+      confidence: 0.95,
+      url: "https://www.google.com/search?q=TreeHacks+2025+winners",
+      area: "main",
+      evidenceEventIds: ["sdoc-evt-2", "sdoc-evt-3"],
+    },
+    {
+      actionId: "sdoc-action-2",
+      startMs: 16000,
+      endMs: 20000,
+      tabId: SEARCH_DOC_TAB_ID,
+      kind: "form_edit",
+      description: "Paste search results into Google Doc",
+      confidence: 0.9,
+      url: "https://docs.google.com/document/d/1ABCdef/edit",
+      area: "main",
+      evidenceEventIds: ["sdoc-evt-5"],
+    },
+  ];
+
+  const activities: ProcessActivity[] = [
+    {
+      type: "page.navigation",
+      action: "page navigation",
+      timestamp: at(startedAtMs, 0),
+      elapsedMs: 0,
+      area: "navigation",
+      target: "unknown",
+      label: null,
+      selector: null,
+      url: "https://www.google.com/",
+      pageTitle: "Google",
+      details: { trigger: "load", toUrl: "https://www.google.com/" },
+    },
+    {
+      type: "ui.input",
+      action: "text input",
+      timestamp: at(startedAtMs, 3_000),
+      elapsedMs: 3000,
+      area: "main",
+      target: "textarea",
+      label: "Search",
+      selector: "textarea[name='q']",
+      url: "https://www.google.com/",
+      pageTitle: "Google",
+      details: { inputType: "insertText", valueLength: 24, value: "TreeHacks 2025 winners" },
+    },
+    {
+      type: "ui.submit",
+      action: "submit form",
+      timestamp: at(startedAtMs, 4_500),
+      elapsedMs: 4500,
+      area: "form",
+      target: "form",
+      label: "Search",
+      selector: "form[role='search']",
+      url: "https://www.google.com/search?q=TreeHacks+2025+winners",
+      pageTitle: "TreeHacks 2025 winners - Google Search",
+      details: { method: "GET" },
+    },
+    {
+      type: "page.navigation",
+      action: "page navigation",
+      timestamp: at(startedAtMs, 12_000),
+      elapsedMs: 12000,
+      area: "navigation",
+      target: "unknown",
+      label: null,
+      selector: null,
+      url: "https://docs.google.com/document/d/1ABCdef/edit",
+      pageTitle: "Research Notes - Google Docs",
+      details: { trigger: "tab-update", toUrl: "https://docs.google.com/document/d/1ABCdef/edit" },
+    },
+    {
+      type: "ui.input",
+      action: "text input",
+      timestamp: at(startedAtMs, 16_000),
+      elapsedMs: 16000,
+      area: "main",
+      target: "div",
+      label: "Document body",
+      selector: "div.kix-appview-editor",
+      url: "https://docs.google.com/document/d/1ABCdef/edit",
+      pageTitle: "Research Notes - Google Docs",
+      details: { inputType: "insertText", valueLength: 52, value: "TreeHacks 2025 winners: summary of search results..." },
+    },
+  ];
+
+  return {
+    sourceTabId: SEARCH_DOC_TAB_ID,
+    startedAt: new Date(startedAtMs).toISOString(),
+    completedAt: new Date(completedAtMs).toISOString(),
+    note: "Simulated recording: Google Search → Google Docs research workflow",
+    video: null,
+    activities,
+    trace: {
+      version: "2.0",
+      sessionId: SEARCH_DOC_SESSION_ID,
+      startedAt: new Date(startedAtMs).toISOString(),
+      completedAt: new Date(completedAtMs).toISOString(),
+      rawEvents,
+      semanticActions,
+      stats: {
+        tabCount: 1,
+        eventCount: rawEvents.length,
+        navigationCount: rawEvents.filter((e) => e.type === "page.navigation").length,
+        keyboardCount: 0,
+        domSummaryCount: 0,
+      },
+      videoOffsetMs: 150,
+    },
+    aiSteps: [
+      {
+        kind: "Search",
+        title: "Search the web",
+        description: 'Search Google for "TreeHacks 2025 winners" and review results.',
+      },
+      {
+        kind: "Type",
+        title: "Write to Google Doc",
+        description: "Create or update a Google Doc with the search results summary.",
+      },
+    ],
+  };
+}
+
+export function buildSearchToGoogleDocWorkflow(now = new Date()): GeneratedWorkflowModel {
+  return {
+    version: "1.0",
+    engine: "composio-vercel-ai-sdk",
+    status: "ready",
+    generatedAt: now.toISOString(),
+    nodes: [
+      {
+        id: "node-1",
+        type: "tool",
+        title: "Search",
+        description: 'Search Google for "TreeHacks 2025 winners" and review results.',
+        toolId: "serpapi",
+        actionId: "SERPAPI_SEARCH",
+        defaults: {
+          query: "TreeHacks 2025 winners",
+        },
+        requiredInputs: ["query"],
+        unresolvedInputs: [],
+      },
+      {
+        id: "node-2",
+        type: "tool",
+        title: "Type",
+        description: "Create or update a Google Doc with the search results summary.",
+        toolId: "googledocs",
+        actionId: "GOOGLEDOCS_CREATE_DOCUMENT",
+        defaults: {
+          title: "TreeHacks 2025 Winners — Research Notes",
+          text: "{{node-1.results}}",
+        },
+        requiredInputs: ["title", "text"],
+        unresolvedInputs: [],
+      },
+    ],
+    edges: [
+      {
+        id: "edge-node-1-node-2",
+        source: "node-1",
+        target: "node-2",
+      },
+    ],
+    variables: [
+      {
+        key: "node1.query",
+        valueType: "string",
+        required: true,
+        source: "recording",
+        defaultValue: "TreeHacks 2025 winners",
+      },
+      {
+        key: "node2.title",
+        valueType: "string",
+        required: true,
+        source: "default",
+        defaultValue: "TreeHacks 2025 Winners — Research Notes",
+      },
+      {
+        key: "node2.text",
+        valueType: "string",
+        required: true,
+        source: "default",
+        defaultValue: "{{node-1.results}}",
+      },
+    ],
+    unresolvedVariables: [],
+    metadata: {
+      reason: "Simulated: Search to Google Doc workflow is ready.",
+      deterministicPlanStepCount: 2,
+      semanticActionCount: 2,
+      toolCandidates: ["google-docs"],
+    },
+  };
+}
+
 export function buildSimulatedGeneratedWorkflow(now = new Date()): GeneratedWorkflowModel {
   return {
     version: "1.0",

@@ -1,13 +1,20 @@
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
-import { buildSimulatedGeneratedWorkflow, buildSimulatedRecordingPayload } from "@/lib/example-recording";
+import {
+  buildSimulatedGeneratedWorkflow,
+  buildSimulatedRecordingPayload,
+  buildSearchToGoogleDocPayload,
+  buildSearchToGoogleDocWorkflow,
+} from "@/lib/example-recording";
 import { saveGeneratedWorkflowDraft } from "@/lib/generated-workflow-store";
 import { saveProcessResult } from "@/lib/process-store";
 import { planGeneratedWorkflow } from "@/lib/workflow-planner";
 
 type ExampleProcessRequest = {
   generateWorkflow?: boolean;
+  /** "invoice-followup" (default) or "search-to-doc" */
+  example?: string;
 };
 
 export async function POST(request: Request) {
@@ -20,7 +27,16 @@ export async function POST(request: Request) {
     body = {};
   }
 
-  const payload = buildSimulatedRecordingPayload();
+  const exampleType = body.example ?? "invoice-followup";
+  const payload =
+    exampleType === "search-to-doc"
+      ? buildSearchToGoogleDocPayload()
+      : buildSimulatedRecordingPayload();
+  const fallbackWorkflow =
+    exampleType === "search-to-doc"
+      ? buildSearchToGoogleDocWorkflow
+      : buildSimulatedGeneratedWorkflow;
+
   await saveProcessResult(processId, payload);
 
   if (!body.generateWorkflow) {
@@ -34,7 +50,7 @@ export async function POST(request: Request) {
     });
     const mappedToolCount = generatedWorkflow.nodes.filter((node) => Boolean(node.toolId)).length;
     if (mappedToolCount === 0) {
-      generatedWorkflow = buildSimulatedGeneratedWorkflow();
+      generatedWorkflow = fallbackWorkflow();
     }
     await saveGeneratedWorkflowDraft(processId, generatedWorkflow);
 
@@ -46,7 +62,7 @@ export async function POST(request: Request) {
       unresolvedCount: generatedWorkflow.unresolvedVariables.length,
     });
   } catch {
-    const generatedWorkflow = buildSimulatedGeneratedWorkflow();
+    const generatedWorkflow = fallbackWorkflow();
     await saveGeneratedWorkflowDraft(processId, generatedWorkflow);
 
     return NextResponse.json({

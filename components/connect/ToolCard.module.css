@@ -1,0 +1,161 @@
+.card {
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-stone-200);
+  background: #fff;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 190px;
+}
+
+.cardConnected {
+  border-color: #d6efe8;
+}
+
+.cardAvailable {
+  border-color: var(--color-stone-200);
+}
+
+.cardRequired {
+  box-shadow: inset 0 0 0 1px rgba(232, 106, 51, 0.35);
+}
+
+.topRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.logoWrap {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--color-stone-200);
+  background: #fff;
+  color: var(--color-stone-500);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.logoImage {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  display: block;
+}
+
+.badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.badgeConnected,
+.badgeAvailable,
+.badgeRequired {
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 5px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.badgeConnected {
+  color: #059669;
+  background: #ecfdf5;
+}
+
+.badgeAvailable {
+  color: var(--color-stone-500);
+  background: var(--color-stone-100);
+}
+
+.badgeRequired {
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 76px;
+}
+
+.copy h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-stone-900);
+}
+
+.copy p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-stone-400);
+}
+
+.footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.category {
+  border-radius: 999px;
+  background: var(--color-stone-100);
+  color: var(--color-stone-500);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 5px 8px;
+  text-transform: uppercase;
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settingsButton,
+.connectButton {
+  height: 30px;
+  border-radius: var(--radius-md);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.settingsButton {
+  border: 1px solid var(--color-stone-200);
+  color: var(--color-stone-600);
+  background: #fff;
+}
+
+.connectButton {
+  color: #fff;
+  background: var(--color-primary);
+}
+
+.connectButton:hover {
+  background: var(--color-primary-hover);
+}
+
+.connectButton:disabled {
+  background: var(--color-stone-300);
+  cursor: not-allowed;
+}

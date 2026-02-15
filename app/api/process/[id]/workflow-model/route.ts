@@ -22,7 +22,7 @@ export async function GET(_: Request, context: Params) {
     return NextResponse.json(buildWorkflowViewModelWithGenerated(id, payload, generatedWorkflow));
   }
 
-  return NextResponse.json(buildWorkflowViewModel(id, payload));
+  return NextResponse.json(await buildWorkflowViewModel(id, payload));
 }
 
 export async function POST(_: Request, context: Params) {

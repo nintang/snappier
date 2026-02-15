@@ -9,7 +9,6 @@ import {
   listRuns,
   markRunCompleted,
   markRunStarted,
-  markRunStepStatus,
 } from "@/lib/run-store";
 
 describe("run-store", () => {

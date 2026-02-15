@@ -75,7 +75,7 @@ describe("workflow-model", () => {
     expect(model.steps[0]?.kind).toBe("Navigate");
   });
 
-  it("returns not_configured generated workflow contract", () => {
+  it("returns not_configured generated workflow contract", async () => {
     const payload = makeBasePayload();
     payload.trace = {
       ...payload.trace!,
@@ -88,16 +88,16 @@ describe("workflow-model", () => {
       },
     };
 
-    const generated = buildGeneratedWorkflowModel(payload);
+    const generated = await buildGeneratedWorkflowModel(payload);
     expect(generated.status).toBe("not_configured");
     expect(generated.nodes).toHaveLength(0);
     expect(generated.edges).toHaveLength(0);
     expect(generated.metadata.deterministicPlanStepCount).toBe(1);
   });
 
-  it("builds full workflow view model with split sections", () => {
+  it("builds full workflow view model with split sections", async () => {
     const payload = makeBasePayload();
-    const vm = buildWorkflowViewModel("process-123", payload);
+    const vm = await buildWorkflowViewModel("process-123", payload);
 
     expect(vm.processId).toBe("process-123");
     expect(vm.actionSummary).toBeDefined();

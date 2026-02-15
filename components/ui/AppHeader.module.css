@@ -63,7 +63,16 @@
 .right {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+}
+
+.extIconOn {
+  color: #22c55e;
+}
+
+.extIconOff {
+  color: var(--color-stone-400);
+  opacity: 0.5;
 }
 
 .avatar {

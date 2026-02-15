@@ -34,6 +34,7 @@ export type DetectedTool = {
   category: string;
   description: string;
   icon: string;
+  logo: string;
 };
 
 const SEMANTIC_KIND_LABELS: Record<SemanticActionKind, string> = {
@@ -48,76 +49,6 @@ const SEMANTIC_KIND_LABELS: Record<SemanticActionKind, string> = {
   unknown: "Action",
 };
 
-export type ToolDefinition = DetectedTool & {
-  patterns: RegExp[];
-  composioApp: string | null;
-};
-
-const TOOL_DEFINITIONS: ToolDefinition[] = [
-  {
-    id: "gmail",
-    name: "Gmail",
-    category: "Email",
-    description: "Read and send email messages.",
-    icon: "📧",
-    patterns: [/mail\.google\.com/i, /\bgmail\b/i],
-    composioApp: "gmail",
-  },
-  {
-    id: "google-sheets",
-    name: "Google Sheets",
-    category: "Data",
-    description: "Read and update spreadsheet rows.",
-    icon: "📊",
-    patterns: [/docs\.google\.com\/spreadsheets/i, /\bgoogle sheets\b/i, /\bsheets\b/i],
-    composioApp: "googlesheets",
-  },
-  {
-    id: "slack",
-    name: "Slack",
-    category: "Messaging",
-    description: "Send notifications and messages.",
-    icon: "💬",
-    patterns: [/slack\.com/i, /\bslack\b/i],
-    composioApp: "slack",
-  },
-  {
-    id: "notion",
-    name: "Notion",
-    category: "Workspace",
-    description: "Read and update workspace pages.",
-    icon: "🧠",
-    patterns: [/notion\.(so|site)/i, /\bnotion\b/i],
-    composioApp: "notion",
-  },
-  {
-    id: "xero",
-    name: "Xero",
-    category: "Finance",
-    description: "Create and manage accounting entries.",
-    icon: "📘",
-    patterns: [/xero\.com/i, /\bxero\b/i],
-    composioApp: "xero",
-  },
-  {
-    id: "salesforce",
-    name: "Salesforce",
-    category: "CRM",
-    description: "Update opportunities and records.",
-    icon: "☁️",
-    patterns: [/salesforce\.com/i, /\bsalesforce\b/i],
-    composioApp: "salesforce",
-  },
-  {
-    id: "github",
-    name: "GitHub",
-    category: "Development",
-    description: "Manage repositories, issues, and pull requests.",
-    icon: "🐙",
-    patterns: [/github\.com/i, /\bgithub\b/i],
-    composioApp: "github",
-  },
-];
 
 function toPositiveNumber(value: unknown, fallback = 0) {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
@@ -277,9 +208,12 @@ export function buildWorkflowSteps(payload: ProcessPayload, maxSteps = 1000): Wo
   }
 
   const startedAtMs = parseTimestampToMs(payload.startedAt);
-  return payload.activities.slice(0, maxSteps).map((activity, index) => {
-    return toStepFromActivity(activity, index, startedAtMs);
-  });
+  return payload.activities
+    .filter((a) => !(a.type === "page.navigation" && a.details?.trigger === "initial_snapshot"))
+    .slice(0, maxSteps)
+    .map((activity, index) => {
+      return toStepFromActivity(activity, index, startedAtMs);
+    });
 }
 
 export function buildGeneratedWorkflowSteps(payload: ProcessPayload, maxSteps = 1000): WorkflowStep[] {
@@ -469,18 +403,32 @@ function toToolIdFromHost(host: string) {
   return `site-${normalized.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 }
 
-export function detectToolsFromProcess(payload: ProcessPayload, maxTools = 6): DetectedTool[] {
+export type ToolkitPatternEntry = {
+  slug: string;
+  name: string;
+  category: string;
+  description: string;
+  logo: string;
+  patterns: RegExp[];
+};
+
+export function detectToolsFromProcess(
+  payload: ProcessPayload,
+  toolkits: ToolkitPatternEntry[],
+  maxTools = 6,
+): DetectedTool[] {
   const blob = buildToolSearchBlob(payload);
   const detected: DetectedTool[] = [];
 
-  for (const tool of TOOL_DEFINITIONS) {
-    if (tool.patterns.some((pattern) => pattern.test(blob))) {
+  for (const toolkit of toolkits) {
+    if (toolkit.patterns.some((pattern: RegExp) => pattern.test(blob))) {
       detected.push({
-        id: tool.id,
-        name: tool.name,
-        category: tool.category,
-        description: tool.description,
-        icon: tool.icon,
+        id: toolkit.slug,
+        name: toolkit.name,
+        category: toolkit.category,
+        description: toolkit.description,
+        icon: "",
+        logo: toolkit.logo,
       });
     }
   }
@@ -502,6 +450,7 @@ export function detectToolsFromProcess(payload: ProcessPayload, maxTools = 6): D
       category: "Web",
       description: `Interact with ${host.replace(/^www\./, "")}.`,
       icon: "🌐",
+      logo: "",
     });
     if (hostTools.length >= maxTools) break;
   }
@@ -511,11 +460,4 @@ export function detectToolsFromProcess(payload: ProcessPayload, maxTools = 6): D
 
 export function getConnectionStorageKey(workflowId: string) {
   return `snappier.connections.${workflowId}`;
-}
-
-/**
- * Look up a tool definition by its ID.
- */
-export function getToolDefinitionById(toolId: string): ToolDefinition | undefined {
-  return TOOL_DEFINITIONS.find((t) => t.id === toolId);
 }

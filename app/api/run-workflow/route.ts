@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 
 import { inferSourceLabel, inferWorkflowName } from "@/lib/process-presenter";
 import { getProcessResult } from "@/lib/process-store";
-import { appendRunLog, createRun } from "@/lib/run-store";
+import { appendRunLog, createRun, markRunCompleted } from "@/lib/run-store";
+import { getGeneratedWorkflowDraft } from "@/lib/generated-workflow-store";
+import { executeWorkflow } from "@/lib/workflow-executor";
 
 type RunWorkflowRequest = {
   processId?: string;
@@ -33,11 +35,35 @@ export async function POST(request: Request) {
       source: inferSourceLabel(processData),
     });
 
+    const generatedWorkflow = await getGeneratedWorkflowDraft(processId);
+    if (!generatedWorkflow || generatedWorkflow.status === "not_configured") {
+      await appendRunLog(run.id, "No generated workflow available. Generate one first.");
+      await markRunCompleted(run.id, "failed", {
+        errorSummary: "No generated workflow found. Generate a workflow first.",
+      });
+      return NextResponse.json({
+        runId: run.id,
+        processId,
+        engine: run.engine,
+        status: "failed",
+        startedAt: run.createdAt,
+        message: "No generated workflow found. Generate a workflow first.",
+      });
+    }
+
     await appendRunLog(
       run.id,
-      `Composio workflow run created with ${semanticActions.length} semantic actions. ` +
-        `Awaiting AI orchestration via Vercel AI SDK.`
+      `Workflow execution queued with ${semanticActions.length} semantic actions and ${generatedWorkflow.nodes.length} tool steps.`
     );
+
+    void executeWorkflow({
+      runId: run.id,
+      processId,
+      workflow: generatedWorkflow,
+      entityId: processId,
+    }).catch((error) => {
+      console.error(`[run-workflow] background execution error for run ${run.id}:`, error);
+    });
 
     return NextResponse.json({
       runId: run.id,
@@ -45,7 +71,7 @@ export async function POST(request: Request) {
       engine: run.engine,
       status: run.status,
       startedAt: run.createdAt,
-      message: "Composio workflow run created. Use Vercel AI SDK to execute.",
+      message: "Workflow execution started.",
     });
   } catch (error: unknown) {
     console.error("[run-workflow] error:", error);

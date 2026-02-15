@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack",
-    "build": "next build",
+    "build": "next build --experimental-app-only",
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
@@ -14,6 +14,7 @@
     "@ai-sdk/gateway": "^3.0.46",
     "@composio/core": "^0.6.3",
     "@composio/vercel": "^0.6.3",
+    "@google/generative-ai": "^0.24.1",
     "@xyflow/react": "^12.10.0",
     "ai": "^6.0.86",
     "dotenv": "^17.3.1",

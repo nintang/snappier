@@ -2,20 +2,6 @@ import { Composio } from "@composio/core";
 import { VercelProvider } from "@composio/vercel";
 
 /**
- * Maps internal tool IDs (from process-presenter.ts TOOL_DEFINITIONS)
- * to Composio toolkit slugs used by the Composio API.
- */
-export const TOOL_TO_COMPOSIO_APP: Record<string, string> = {
-  gmail: "gmail",
-  "google-sheets": "googlesheets",
-  slack: "slack",
-  notion: "notion",
-  salesforce: "salesforce",
-  xero: "xero",
-  github: "github",
-};
-
-/**
  * Singleton Composio client configured with the Vercel AI SDK provider.
  * Teammate can use `composioClient.tools.get(userId, { toolkits: [...] })`
  * to retrieve tools in Vercel AI SDK format for use with `generateText`/`streamText`.
@@ -24,14 +10,6 @@ export const composioClient = new Composio({
   apiKey: process.env.COMPOSIO_API_KEY,
   provider: new VercelProvider(),
 });
-
-/**
- * Look up the Composio toolkit slug for a given internal tool ID.
- * Returns `null` if the tool has no Composio mapping.
- */
-export function getComposioAppSlug(toolId: string): string | null {
-  return TOOL_TO_COMPOSIO_APP[toolId] ?? null;
-}
 
 /**
  * Check whether a user has an active connected account for a given toolkit.

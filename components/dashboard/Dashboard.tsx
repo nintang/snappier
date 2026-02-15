@@ -3,8 +3,9 @@
 import { useState, useEffect, useRef, useCallback, type ChangeEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Sparkles, Video, Upload, Square } from "lucide-react";
+import { Sparkles, Video, Square } from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
+import { ConnectedApps } from "./ConnectedApps";
 import { WorkflowCard } from "./WorkflowCard";
 import { RecordingItem } from "./RecordingItem";
 import {
@@ -102,8 +103,10 @@ export function Dashboard() {
   const searchParams = useSearchParams();
   const sourceTabId = searchParams.get("tabId");
 
-  // Resolve extId: prefer URL param, fall back to sessionStorage from a previous visit
-  const resolvedExtId = (() => {
+  // Resolve extId: prefer URL param, fall back to sessionStorage.
+  // The extension's announce.js content script auto-redirects /start to include
+  // ?extId=... if missing, so the URL param is the primary discovery mechanism.
+  const extId = (() => {
     const fromUrl = searchParams.get("extId");
     if (fromUrl) {
       try { sessionStorage.setItem(EXT_ID_STORAGE_KEY, fromUrl); } catch { /* ignore */ }
@@ -111,14 +114,11 @@ export function Dashboard() {
     }
     try { return sessionStorage.getItem(EXT_ID_STORAGE_KEY); } catch { return null; }
   })();
-  const extId = resolvedExtId;
-
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
   const [extensionAvailable, setExtensionAvailable] = useState<boolean | null>(null);
   const [statusText, setStatusText] = useState("");
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
   const [recentRecordings, setRecentRecordings] = useState<ProcessSummary[]>([]);
-  const [recordingsError, setRecordingsError] = useState<string | null>(null);
   const [examplePending, setExamplePending] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -148,7 +148,6 @@ export function Dashboard() {
     let canceled = false;
 
     const loadRecentRecordings = async () => {
-      setRecordingsError(null);
       try {
         const response = await fetch("/api/process?limit=6", { cache: "no-store" });
         if (!response.ok) {
@@ -159,7 +158,7 @@ export function Dashboard() {
         setRecentRecordings(Array.isArray(body.processes) ? body.processes : []);
       } catch (error) {
         if (canceled) return;
-        setRecordingsError(error instanceof Error ? error.message : "Unable to load recordings.");
+        console.error("Failed to load recordings:", error);
       }
     };
 
@@ -459,7 +458,7 @@ export function Dashboard() {
 
   return (
     <div className={styles.page}>
-      <AppHeader activeNav="start" />
+      <AppHeader activeNav="start" extensionConnected={extensionAvailable} />
 
       <div className={styles.main}>
         <section className={styles.hero}>
@@ -504,16 +503,8 @@ export function Dashboard() {
                   <span>
                     {extensionAvailable === false && !isBusy
                       ? "Record Screen"
-                      : "Record in Chrome"}
+                      : "Record Session"}
                   </span>
-                </button>
-                <button
-                  className={styles.ctaSecondary}
-                  disabled={controlsBusy}
-                  onClick={() => uploadInputRef.current?.click()}
-                >
-                  <Upload size={15} />
-                  <span>Upload Recording</span>
                 </button>
                 <button
                   className={styles.ctaSecondary}
@@ -521,7 +512,7 @@ export function Dashboard() {
                   disabled={controlsBusy}
                 >
                   <Sparkles size={15} />
-                  <span>{examplePending ? "Preparing Example..." : "Try Simulated Example"}</span>
+                  <span>{examplePending ? "Preparing Example..." : "Try Example"}</span>
                 </button>
               </div>
               <input
@@ -538,70 +529,64 @@ export function Dashboard() {
           )}
         </section>
 
-        <section className={styles.content}>
-          <div className={styles.workflowsSection}>
-            <div className={styles.sectionHeader}>
-              <h2 className={styles.sectionTitle}>Recent Workflows</h2>
-              <Link href="/runs" className={styles.viewAll}>
-                View all
-              </Link>
+        {recentRecordings.length > 0 && (
+          <section className={styles.content}>
+            <div className={styles.workflowsSection}>
+              <div className={styles.sectionHeader}>
+                <h2 className={styles.sectionTitle}>Recent Workflows</h2>
+                <Link href="/runs" className={styles.viewAll}>
+                  View all
+                </Link>
+              </div>
+              <div className={styles.workflowGrid}>
+                {recentRecordings.slice(0, 3).map((recording, index) => {
+                  const preset = getWorkflowCardPreset(index);
+                  return (
+                    <WorkflowCard
+                      key={recording.id}
+                      id={recording.id}
+                      name={recording.workflow}
+                      description={`Source: ${recording.source}`}
+                      icon={preset.icon}
+                      iconColor={preset.iconColor}
+                      iconBg={preset.iconBg}
+                      status={recording.status === "succeeded" ? "active" : "draft"}
+                      time={formatRelativeTime(recording.completedAt)}
+                    />
+                  );
+                })}
+              </div>
             </div>
-            <div className={styles.workflowGrid}>
-              {recentRecordings.slice(0, 3).map((recording, index) => {
-                const preset = getWorkflowCardPreset(index);
-                return (
-                  <WorkflowCard
-                    key={recording.id}
-                    id={recording.id}
-                    name={recording.workflow}
-                    description={`Source: ${recording.source}`}
-                    icon={preset.icon}
-                    iconColor={preset.iconColor}
-                    iconBg={preset.iconBg}
-                    status={recording.status === "succeeded" ? "active" : "draft"}
-                    time={formatRelativeTime(recording.completedAt)}
-                  />
-                );
-              })}
-              {recentRecordings.length === 0 && (
-                <p className={styles.statusText}>
-                  {recordingsError || "No workflows yet. Complete a recording to generate one."}
-                </p>
-              )}
-            </div>
-          </div>
 
-          <div className={styles.recordingsSection}>
-            <div className={styles.sectionHeader}>
-              <h2 className={styles.sectionTitle}>Recent Recordings</h2>
-              <Link href="/runs" className={styles.viewAll}>
-                View all
-              </Link>
+            <div className={styles.recordingsSection}>
+              <div className={styles.sectionHeader}>
+                <h2 className={styles.sectionTitle}>Recent Recordings</h2>
+                <Link href="/runs" className={styles.viewAll}>
+                  View all
+                </Link>
+              </div>
+              <div className={styles.recordingsList}>
+                {recentRecordings.slice(0, 3).map((recording) => {
+                  const statusUI = getRecordingStatusUI(recording.status);
+                  const duration = formatDuration(recording.startedAt, recording.completedAt);
+                  return (
+                    <RecordingItem
+                      key={recording.id}
+                      id={recording.id}
+                      name={`${recording.workflow}.webm`}
+                      meta={`${duration} · ${statusUI.metaLabel}`}
+                      metaColor={statusUI.metaColor}
+                      statusColor={statusUI.statusColor}
+                      href={`/recording-complete?processId=${encodeURIComponent(recording.id)}`}
+                    />
+                  );
+                })}
+              </div>
             </div>
-            <div className={styles.recordingsList}>
-              {recentRecordings.slice(0, 3).map((recording) => {
-                const statusUI = getRecordingStatusUI(recording.status);
-                const duration = formatDuration(recording.startedAt, recording.completedAt);
-                return (
-                  <RecordingItem
-                    key={recording.id}
-                    id={recording.id}
-                    name={`${recording.workflow}.webm`}
-                    meta={`${duration} · ${statusUI.metaLabel}`}
-                    metaColor={statusUI.metaColor}
-                    statusColor={statusUI.statusColor}
-                    href={`/recording-complete?processId=${encodeURIComponent(recording.id)}`}
-                  />
-                );
-              })}
-              {recentRecordings.length === 0 && (
-                <p className={styles.statusText}>
-                  {recordingsError || "No recordings yet. Record or upload one to get started."}
-                </p>
-              )}
-            </div>
-          </div>
-        </section>
+          </section>
+        )}
+
+        <ConnectedApps />
       </div>
     </div>
   );

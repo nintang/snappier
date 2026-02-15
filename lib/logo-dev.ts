@@ -1,14 +1,3 @@
-const TOOLKIT_DOMAIN_MAP: Record<string, string> = {
-  gmail: "gmail.com",
-  "google-sheets": "sheets.google.com",
-  googlesheets: "sheets.google.com",
-  slack: "slack.com",
-  notion: "notion.so",
-  salesforce: "salesforce.com",
-  xero: "xero.com",
-  github: "github.com",
-};
-
 const GENERIC_NODE_LABELS = new Set([
   "action",
   "attach",
@@ -23,6 +12,8 @@ const GENERIC_NODE_LABELS = new Set([
   "switch tab",
   "tab",
   "type",
+  "create task",
+  "notify",
 ]);
 
 export type LogoDevLookup =
@@ -41,39 +32,76 @@ function isLikelyDomain(input: string) {
   return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(input);
 }
 
-function canUseAsBrandName(input: string) {
-  if (!input || input.length < 2) return false;
-  return !GENERIC_NODE_LABELS.has(normalizeLabel(input));
+function isGenericLabel(input: string) {
+  return GENERIC_NODE_LABELS.has(normalizeLabel(input));
 }
 
 /**
- * Resolve a brand lookup strategy for logo.dev based on known toolkit slugs.
+ * Convert a toolkit slug into a clean brand name for logo.dev's /name/ endpoint.
+ * The /name/ endpoint does fuzzy brand search — "Gmail" finds Gmail,
+ * "Google Docs" finds Google Docs, "Slack" finds Slack, etc.
+ *
+ * Examples:
+ *  "gmail"          → "Gmail"
+ *  "googledocs"     → "Google Docs"
+ *  "googlesheets"   → "Google Sheets"
+ *  "slack"          → "Slack"
+ *  "notion"         → "Notion"
+ *  "github"         → "Github"
+ *  "google-sheets"  → "Google Sheets"
+ *  "serpapi"        → "Serpapi"
+ */
+function slugToBrandName(slug: string): string {
+  return (
+    slug
+      // Insert space before uppercase in camelCase: "googledocs" won't match,
+      // but "googleDocs" → "google Docs"
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      // Split known compound words: "google" prefix → "Google ..."
+      .replace(/^(google)(?=[a-z])/i, "$1 ")
+      // Split known compound words: "microsoft" prefix → "Microsoft ..."
+      .replace(/^(microsoft)(?=[a-z])/i, "$1 ")
+      // Replace kebab/snake separators with spaces
+      .replace(/[-_]+/g, " ")
+      // Capitalize each word
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      .trim()
+  );
+}
+
+/**
+ * Resolve a brand lookup for logo.dev dynamically.
+ * Uses the /name/ endpoint (brand search) for all toolkit slugs.
+ * Only uses /domain/ when the input is already a domain string.
+ * No hardcoded maps — works with any brand name or toolkit slug.
  */
 export function getLogoDevLookup(options: {
   toolId?: string | null;
   kind?: string | null;
 }): LogoDevLookup | null {
   const normalizedToolId = normalizeValue(options.toolId);
-  if (normalizedToolId) {
-    const mappedDomain = TOOLKIT_DOMAIN_MAP[normalizedToolId];
-    if (mappedDomain) return { mode: "domain", value: mappedDomain };
-    if (isLikelyDomain(normalizedToolId)) return { mode: "domain", value: normalizedToolId };
-    if (canUseAsBrandName(normalizedToolId)) return { mode: "name", value: normalizedToolId };
+  if (normalizedToolId && !isGenericLabel(normalizedToolId)) {
+    if (isLikelyDomain(normalizedToolId)) {
+      return { mode: "domain", value: normalizedToolId };
+    }
+    return { mode: "name", value: slugToBrandName(normalizedToolId) };
   }
 
   const normalizedKind = normalizeValue(options.kind);
-  if (normalizedKind) {
-    const mappedDomain = TOOLKIT_DOMAIN_MAP[normalizedKind];
-    if (mappedDomain) return { mode: "domain", value: mappedDomain };
-    if (isLikelyDomain(normalizedKind)) return { mode: "domain", value: normalizedKind };
-    if (canUseAsBrandName(normalizedKind)) return { mode: "name", value: normalizedKind };
+  if (normalizedKind && !isGenericLabel(normalizedKind)) {
+    if (isLikelyDomain(normalizedKind)) {
+      return { mode: "domain", value: normalizedKind };
+    }
+    return { mode: "name", value: slugToBrandName(normalizedKind) };
   }
 
   return null;
 }
 
 /**
- * Build a logo.dev URL. When token is omitted it still attempts public access.
+ * Build a logo.dev URL.
+ * - Domain mode: https://img.logo.dev/{domain}
+ * - Name mode:   https://img.logo.dev/name/{brand}  (fuzzy brand search)
  */
 export function buildLogoDevImageUrl(
   lookup: LogoDevLookup,

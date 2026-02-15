@@ -33,7 +33,7 @@ export function RunsTable({
     <div className={styles.panel}>
       <div className={styles.header}>
         <div className={styles.titleArea}>
-          <h1 className={styles.title}>Run History</h1>
+          <h1 className={styles.title}>Workflow History</h1>
           <p className={styles.subtitle}>Monitor and inspect workflow executions</p>
         </div>
         <div className={styles.filters}>

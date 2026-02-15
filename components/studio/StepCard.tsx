@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { ToggleRight, Pencil, GripVertical, Check, X } from "lucide-react";
+import { ToggleRight, Pencil, GripVertical } from "lucide-react";
 import type { StepData } from "./WorkflowStudio";
 import styles from "./StepCard.module.css";
 

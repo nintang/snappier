@@ -13,9 +13,9 @@ import type { GeneratedWorkflowModel, WorkflowViewModel } from "@/lib/workflow-m
 import {
   buildRecordingTimestamps,
   buildWorkflowSteps,
-  detectToolsFromProcess,
   getConnectionStorageKey,
   inferWorkflowName,
+  type DetectedTool,
   type WorkflowStep,
 } from "@/lib/process-presenter";
 import { useWorkflowDraft } from "@/lib/use-workflow-draft";
@@ -111,7 +111,8 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   }, [searchParams]);
 
   useEffect(() => {
-    let canceled = false;
+    const abortController = new AbortController();
+    const { signal } = abortController;
 
     const loadProcess = async () => {
       setLoadState("loading");
@@ -120,61 +121,62 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       setGeneratedError(null);
       setGeneratedWorkflow(null);
 
-      try {
-        const response = await fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
-          cache: "no-store",
-        });
-        if (!response.ok) {
-          throw new Error(`Failed to load workflow (${response.status})`);
-        }
-        const payload = (await response.json()) as ProcessPayload;
-        if (canceled) return;
+      // Fire both fetches in parallel so neither blocks the other
+      const processPromise = fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
+        cache: "no-store",
+        signal,
+      });
+      const workflowModelPromise = fetch(
+        `/api/process/${encodeURIComponent(workflowId)}/workflow-model`,
+        { cache: "no-store", signal }
+      );
 
-        setProcessData(payload);
-        setLoadState("ready");
-
-        // If no AI steps yet, poll until they arrive
-        if (!payload.aiSteps || payload.aiSteps.length === 0) {
-          setAiStepsLoading(true);
-        }
-
-        try {
-          const workflowModelResponse = await fetch(
-            `/api/process/${encodeURIComponent(workflowId)}/workflow-model`,
-            {
-              cache: "no-store",
-            }
-          );
-          if (!workflowModelResponse.ok) {
-            throw new Error(`Failed to load generated workflow (${workflowModelResponse.status})`);
+      // Handle process data — show UI as soon as this resolves
+      processPromise
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`Failed to load workflow (${response.status})`);
+          const payload = (await response.json()) as ProcessPayload;
+          if (signal.aborted) return;
+          setProcessData(payload);
+          setLoadState("ready");
+          if (!payload.aiSteps || payload.aiSteps.length === 0) {
+            setAiStepsLoading(true);
           }
-          const workflowModel = (await workflowModelResponse.json()) as WorkflowViewModel;
-          if (canceled) return;
+        })
+        .catch((error) => {
+          if (signal.aborted) return;
+          setLoadState("error");
+          setLoadError(
+            error instanceof Error ? error.message : "Unable to load workflow recording."
+          );
+          setGeneratedLoading(false);
+          // Process data is required — abort the workflow-model fetch too
+          abortController.abort();
+        });
+
+      // Handle workflow model — updates independently
+      workflowModelPromise
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`Failed to load generated workflow (${response.status})`);
+          const workflowModel = (await response.json()) as WorkflowViewModel;
+          if (signal.aborted) return;
           setGeneratedWorkflow(workflowModel.generatedWorkflow);
-        } catch (error) {
-          if (canceled) return;
+        })
+        .catch((error) => {
+          if (signal.aborted) return;
           setGeneratedError(
             error instanceof Error ? error.message : "Unable to load generated workflow."
           );
-        } finally {
-          if (!canceled) {
-            setGeneratedLoading(false);
-          }
-        }
-      } catch (error) {
-        if (canceled) return;
-        setLoadState("error");
-        setLoadError(
-          error instanceof Error ? error.message : "Unable to load workflow recording."
-        );
-        setGeneratedLoading(false);
-      }
+        })
+        .finally(() => {
+          if (!signal.aborted) setGeneratedLoading(false);
+        });
     };
 
     void loadProcess();
 
     return () => {
-      canceled = true;
+      abortController.abort();
     };
   }, [workflowId]);
 
@@ -260,29 +262,61 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const activeSteps = panelMode === "summary" ? summarySteps : generatedSteps;
   const activeStep = panelMode === "summary" ? activeStepId : generatedActiveStepId;
 
-  const tools = useMemo(() => {
-    if (!processData) return [];
-    return detectToolsFromProcess(processData);
-  }, [processData]);
+  const [tools, setTools] = useState<DetectedTool[]>([]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const key = getConnectionStorageKey(workflowId);
-    const persisted = parseConnectionMap(window.localStorage.getItem(key));
-    const nextConnections: Record<string, boolean> = {};
+    if (!processData) return;
+    let canceled = false;
+    fetch(`/api/process/${encodeURIComponent(workflowId)}/detected-tools`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("fetch failed"))))
+      .then((data: { tools: DetectedTool[] }) => {
+        if (!canceled) setTools(data.tools);
+      })
+      .catch(() => { /* silent — tools just show as empty */ });
+    return () => { canceled = true; };
+  }, [processData, workflowId]);
 
-    for (const tool of tools) {
-      nextConnections[tool.id] = Boolean(persisted[tool.id]);
-    }
-
-    setConnections(nextConnections);
-  }, [workflowId, tools]);
-
+  // Load cached connections instantly, then verify against Composio
   useEffect(() => {
     if (typeof window === "undefined" || tools.length === 0) return;
+    let canceled = false;
+
+    // Show cached values immediately for fast rendering
     const key = getConnectionStorageKey(workflowId);
-    window.localStorage.setItem(key, JSON.stringify(connections));
-  }, [workflowId, tools.length, connections]);
+    const persisted = parseConnectionMap(window.localStorage.getItem(key));
+    const cached: Record<string, boolean> = {};
+    for (const tool of tools) {
+      cached[tool.id] = Boolean(persisted[tool.id]);
+    }
+    setConnections(cached);
+
+    // Then verify against Composio API (source of truth)
+    Promise.all(
+      tools.map(async (tool) => {
+        try {
+          const res = await fetch(
+            `/api/connections/status?entityId=${encodeURIComponent(workflowId)}&toolId=${encodeURIComponent(tool.id)}`
+          );
+          if (!res.ok) return { toolId: tool.id, connected: false };
+          const data = (await res.json()) as { toolId: string; connected: boolean };
+          return data;
+        } catch {
+          return { toolId: tool.id, connected: false };
+        }
+      })
+    ).then((statuses) => {
+      if (canceled) return;
+      const verified: Record<string, boolean> = {};
+      for (const s of statuses) {
+        verified[s.toolId] = s.connected;
+      }
+      setConnections(verified);
+      // Persist verified state back to localStorage as cache
+      window.localStorage.setItem(key, JSON.stringify(verified));
+    });
+
+    return () => { canceled = true; };
+  }, [workflowId, tools]);
 
   const connectedCount = tools.reduce((count, tool) => {
     return count + (connections[tool.id] ? 1 : 0);
@@ -329,20 +363,20 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         }
 
         if (run.status === "queued") {
-          setRunStatusText("Deterministic run queued...");
+          setRunStatusText("Workflow execution queued...");
         } else if (run.status === "running") {
           const runningStep = run.steps.find((step) => step.status === "running");
           setRunStatusText(
-            runningStep ? `Running: ${runningStep.label}` : "Deterministic run in progress..."
+            runningStep ? `Running: ${runningStep.label}` : "Workflow execution in progress..."
           );
         } else if (run.status === "succeeded") {
-          setRunStatusText("Deterministic run completed successfully.");
+          setRunStatusText("Workflow execution completed successfully.");
         } else if (run.status === "failed") {
           const failedStep = run.steps.find((step) => step.status === "failed");
           const reason =
-            failedStep?.error || run.errorSummary || "Deterministic replay failed.";
+            failedStep?.error || run.errorSummary || "Workflow execution failed.";
           const where = failedStep?.label ? ` at "${failedStep.label}"` : "";
-          setRunStatusText(`Deterministic run failed${where}: ${reason}`);
+          setRunStatusText(`Workflow execution failed${where}: ${reason}`);
         } else if (run.status === "cancelled") {
           setRunStatusText(`Run cancelled${run.errorSummary ? `: ${run.errorSummary}` : "."}`);
         }
@@ -370,14 +404,21 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const handleRunWorkflow = async () => {
     if (runPending || isRunInFlight || hasMissingConnections || summarySteps.length === 0) return;
 
+    if (!generatedWorkflow || generatedWorkflow.status === "not_configured") {
+      setRunStatusText("Please generate a workflow first before running.");
+      return;
+    }
+
     setRunPending(true);
-    setRunStatusText("Starting deterministic workflow replay...");
+    setActiveRunDetail(null);
+    setOpenedSessionUrl(null);
+    setRunStatusText("Starting workflow execution...");
 
     try {
       const response = await fetch("/api/run-workflow", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ processId: workflowId, engine: "deterministic" }),
+        body: JSON.stringify({ processId: workflowId }),
       });
 
       const body = (await response.json().catch(() => null)) as RunStartResponse | null;

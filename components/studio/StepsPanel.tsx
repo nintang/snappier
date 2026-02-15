@@ -90,7 +90,7 @@ export function StepsPanel({
       {panelMode === "summary" && (
         <div className={styles.stepsList}>
           {generatedError && <span className={styles.generatedError}>{generatedError}</span>}
-          {aiLoading && (
+          {aiLoading && steps.length === 0 && (
             <div className={styles.aiLoadingState}>
               <Loader2 size={20} className={styles.spinner} />
               <span>Generating workflow steps...</span>
@@ -99,8 +99,7 @@ export function StepsPanel({
           {!aiLoading && steps.length === 0 && (
             <div className={styles.emptyState}>{emptyState}</div>
           )}
-          {!aiLoading &&
-            steps.map((step, i) => (
+          {steps.map((step, i) => (
               <StepCard
                 key={step.id}
                 step={step}

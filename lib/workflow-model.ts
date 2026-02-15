@@ -2,11 +2,11 @@ import type { ProcessPayload } from "@/lib/process-store";
 import {
   buildRecordingTimestamps,
   buildWorkflowSteps,
-  detectToolsFromProcess,
   inferWorkflowName,
   type RecordingTimestamp,
   type WorkflowStep,
 } from "@/lib/process-presenter";
+import { detectToolsForProcess } from "@/lib/tools";
 
 type ActionSummarySource = "ai_steps" | "semantic_actions" | "activities";
 
@@ -87,10 +87,10 @@ export function buildActionSummaryModel(payload: ProcessPayload): ActionSummaryM
   };
 }
 
-export function buildGeneratedWorkflowModel(payload: ProcessPayload): GeneratedWorkflowModel {
+export async function buildGeneratedWorkflowModel(payload: ProcessPayload): Promise<GeneratedWorkflowModel> {
   const deterministicPlanStepCount = payload.trace?.deterministicPlan?.steps.length ?? 0;
   const semanticActionCount = payload.trace?.semanticActions.length ?? 0;
-  const toolCandidates = detectToolsFromProcess(payload).map((tool) => tool.id);
+  const toolCandidates = (await detectToolsForProcess(payload)).map((tool) => tool.id);
 
   return {
     version: "1.0",
@@ -110,14 +110,14 @@ export function buildGeneratedWorkflowModel(payload: ProcessPayload): GeneratedW
   };
 }
 
-export function buildWorkflowViewModel(processId: string, payload: ProcessPayload): WorkflowViewModel {
+export async function buildWorkflowViewModel(processId: string, payload: ProcessPayload): Promise<WorkflowViewModel> {
   return {
     processId,
     workflowName: inferWorkflowName(payload, `Workflow ${processId.slice(0, 8)}`),
     startedAt: payload.startedAt,
     completedAt: payload.completedAt,
     actionSummary: buildActionSummaryModel(payload),
-    generatedWorkflow: buildGeneratedWorkflowModel(payload),
+    generatedWorkflow: await buildGeneratedWorkflowModel(payload),
   };
 }
 

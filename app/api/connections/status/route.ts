@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 
-import { getComposioAppSlug, isToolConnected } from "@/lib/composio";
+import { isToolConnected } from "@/lib/composio";
 
 /**
- * GET /api/connections/status?entityId=<userId>&toolId=<toolId>
+ * GET /api/connections/status?entityId=<userId>&toolId=<toolkitSlug>
  *
- * Checks whether a user has an active Composio connection for a given tool.
+ * Checks whether a user has an active Composio connection for a given toolkit.
+ * `toolId` is now a Composio toolkit slug directly.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -19,11 +20,6 @@ export async function GET(request: Request) {
     );
   }
 
-  const composioSlug = getComposioAppSlug(toolId);
-  if (!composioSlug) {
-    return NextResponse.json({ toolId, connected: false });
-  }
-
-  const connected = await isToolConnected(entityId, composioSlug);
+  const connected = await isToolConnected(entityId, toolId);
   return NextResponse.json({ toolId, connected });
 }

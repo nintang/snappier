@@ -1,9 +1,12 @@
+import { generateObject } from "ai";
+import { createGateway } from "@ai-sdk/gateway";
+import { z } from "zod";
 import {
   collectProcessUrls,
-  detectToolsFromProcess,
   buildWorkflowSteps,
 } from "@/lib/process-presenter";
-import type { ProcessPayload } from "@/lib/process-store";
+import { deriveToolkitSlugsFromUrls, detectToolsForProcess } from "@/lib/tools";
+import type { ProcessPayload, ProcessActivity } from "@/lib/process-store";
 import type { GeneratedWorkflowModel } from "@/lib/workflow-model";
 
 type PlannerTool = {
@@ -31,25 +34,9 @@ type PlanGeneratedWorkflowOptions = {
   now?: Date;
 };
 
-const TOOL_TO_COMPOSIO_APP: Record<string, string> = {
-  gmail: "gmail",
-  "google-sheets": "googlesheets",
-  slack: "slack",
-  notion: "notion",
-  salesforce: "salesforce",
-  xero: "xero",
-  github: "github",
-};
-
-const TOOLKIT_KEYWORD_HINTS: Record<string, string[]> = {
-  gmail: ["gmail", "email", "inbox", "mail"],
-  googlesheets: ["sheet", "sheets", "spreadsheet", "google sheets"],
-  slack: ["slack", "channel", "dm", "message"],
-  notion: ["notion", "page", "database", "workspace", "task"],
-  salesforce: ["salesforce", "crm", "lead", "opportunity"],
-  xero: ["xero", "invoice", "accounting", "bill"],
-  github: ["github", "repo", "issue", "pull request", "pr"],
-};
+// ---------------------------------------------------------------------------
+// Utility helpers
+// ---------------------------------------------------------------------------
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -61,15 +48,6 @@ function asText(value: unknown, max = 240): string | null {
   return trimmed ? trimmed.slice(0, max) : null;
 }
 
-function toTokenSet(input: string) {
-  return new Set(
-    input
-      .toLowerCase()
-      .split(/[^a-z0-9]+/g)
-      .filter((token) => token.length >= 3)
-  );
-}
-
 function extractToolItems(input: unknown): unknown[] {
   if (Array.isArray(input)) return input;
   if (!isRecord(input)) return [];
@@ -77,9 +55,15 @@ function extractToolItems(input: unknown): unknown[] {
   if (Array.isArray(input.items)) return input.items;
   if (Array.isArray(input.tools)) return input.tools;
 
-  const entries = Object.entries(input).filter(([, value]) => isRecord(value));
+  const entries = Object.entries(input).reduce(
+    (acc, [key, value]) => {
+      if (isRecord(value)) acc.push({ key, value });
+      return acc;
+    },
+    [] as Array<{ key: string; value: Record<string, unknown> }>
+  );
   if (entries.length === 0) return [];
-  return entries.map(([key, value]) => ({ __key: key, ...value }));
+  return entries.map(({ key, value }) => ({ __key: key, ...value }));
 }
 
 function toObjectSchema(input: unknown): Record<string, unknown> | null {
@@ -126,17 +110,25 @@ function normalizePlannerTool(entry: unknown): PlannerTool | null {
 }
 
 function readSchemaProperties(schema: Record<string, unknown> | null) {
-  if (!schema) return { required: [] as string[], properties: {} as Record<string, unknown> };
+  if (!schema)
+    return {
+      required: [] as string[],
+      properties: {} as Record<string, unknown>,
+    };
 
   const required = Array.isArray(schema.required)
-    ? schema.required.filter((value): value is string => typeof value === "string")
+    ? schema.required.filter(
+        (value): value is string => typeof value === "string"
+      )
     : [];
   const properties = isRecord(schema.properties) ? schema.properties : {};
 
   return { required, properties };
 }
 
-function inferValueType(property: unknown): "string" | "number" | "boolean" | "object" | "array" {
+function inferValueType(
+  property: unknown
+): "string" | "number" | "boolean" | "object" | "array" {
   if (!isRecord(property)) return "string";
   const type = asText(property.type, 40);
   if (type === "number" || type === "integer") return "number";
@@ -192,64 +184,90 @@ function inferDefaultValue(args: {
   return null;
 }
 
-function scoreTool(stepText: string, tool: PlannerTool) {
-  const stepTokens = toTokenSet(stepText);
-  const toolTokens = toTokenSet(
-    `${tool.slug} ${tool.name} ${tool.description} ${tool.toolkitSlug || ""}`
-  );
+// ---------------------------------------------------------------------------
+// Dynamic toolkit discovery from URLs
+// ---------------------------------------------------------------------------
 
-  let score = 0;
-  for (const token of stepTokens) {
-    if (toolTokens.has(token)) score += 1;
-  }
+// ---------------------------------------------------------------------------
+// Compact activity representation for LLM context
+// ---------------------------------------------------------------------------
 
-  const lowerStep = stepText.toLowerCase();
-  const lowerTool = `${tool.slug} ${tool.name} ${tool.description}`.toLowerCase();
+const NOISE_TYPES = new Set([
+  "page.dom_summary",
+  "page.visibility",
+  "ui.unknown",
+  "tab.updated",
+]);
 
-  if (lowerStep.includes("search") && /(search|find|query|lookup)/.test(lowerTool)) score += 3;
-  if (lowerStep.includes("submit") && /(create|send|post|update|append)/.test(lowerTool)) score += 2;
-  if (lowerStep.includes("type") && /(create|update|write|append)/.test(lowerTool)) score += 1;
-
-  return score;
-}
-
-function inferPreferredToolkits(stepText: string, toolkitSlugs: string[]) {
-  const lowerStep = stepText.toLowerCase();
-  const preferred = new Set<string>();
-
-  for (const slug of toolkitSlugs) {
-    const keywords = TOOLKIT_KEYWORD_HINTS[slug] ?? [slug];
-    if (keywords.some((keyword) => lowerStep.includes(keyword.toLowerCase()))) {
-      preferred.add(slug);
+function compactActivity(a: ProcessActivity): Record<string, unknown> {
+  const entry: Record<string, unknown> = {
+    type: a.type,
+    action: a.action,
+    elapsedMs: a.elapsedMs,
+  };
+  if (a.label && a.label !== "unknown") entry.label = a.label;
+  if (a.pageTitle) entry.pageTitle = a.pageTitle;
+  if (a.url) {
+    try {
+      const u = new URL(a.url);
+      entry.url = `${u.hostname}${u.pathname}`;
+    } catch {
+      entry.url = a.url;
     }
   }
-
-  return preferred;
-}
-
-function pickBestTool(stepText: string, tools: PlannerTool[], toolkitSlugs: string[]): PlannerTool | null {
-  const preferredToolkits = inferPreferredToolkits(stepText, toolkitSlugs);
-  let best: PlannerTool | null = null;
-  let bestScore = 0;
-
-  for (const tool of tools) {
-    let score = scoreTool(stepText, tool);
-    if (preferredToolkits.size > 0) {
-      if (tool.toolkitSlug && preferredToolkits.has(tool.toolkitSlug)) {
-        score += 6;
-      } else {
-        score -= 1;
+  if (a.target && a.target !== "unknown") entry.target = a.target;
+  if (a.type === "ui.keydown" && a.details?.code) {
+    entry.key = a.details.code;
+  }
+  if (a.details) {
+    const { code: _code, changeReason: _cr, trigger: _tr, ...rest } = a.details;
+    for (const [k, v] of Object.entries(rest)) {
+      if (v !== null && v !== undefined && v !== "" && v !== "unknown") {
+        entry[k] = typeof v === "string" ? v.slice(0, 200) : v;
       }
     }
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = tool;
-    }
   }
-
-  return bestScore > 0 ? best : null;
+  return entry;
 }
+
+function buildCompactRecording(payload: ProcessPayload): string {
+  const filtered = payload.activities.filter((a) => {
+    if (NOISE_TYPES.has(a.type)) return false;
+    if (a.details?.changeReason === "heartbeat") return false;
+    if (a.type === "page.navigation" && a.details?.trigger === "initial_snapshot") return false;
+    return true;
+  });
+  return JSON.stringify(filtered.map(compactActivity));
+}
+
+// ---------------------------------------------------------------------------
+// Single-call LLM workflow planner
+// ---------------------------------------------------------------------------
+
+const plannedNodeSchema = z.object({
+  title: z.string().describe("Short 3-6 word label for this step"),
+  description: z
+    .string()
+    .describe("1 sentence explaining what this step does. Wrap specific values in double quotes."),
+  toolIndex: z
+    .number()
+    .describe("0-based index of the best matching tool from the provided list, or -1 if none match"),
+  inputs: z
+    .record(z.string(), z.unknown())
+    .describe(
+      "Key-value map of input parameter values inferred from the recording data. Only include values you are confident about."
+    ),
+});
+
+const workflowPlanSchema = z.object({
+  steps: z
+    .array(plannedNodeSchema)
+    .describe("Ordered list of 3-10 workflow steps that reproduce the recorded user actions via API tools"),
+});
+
+// ---------------------------------------------------------------------------
+// Dynamic Composio tool fetching (per-step search + URL-derived toolkits)
+// ---------------------------------------------------------------------------
 
 async function fetchComposioTools(args: {
   processId: string;
@@ -258,7 +276,8 @@ async function fetchComposioTools(args: {
   searchQuery: string;
 }): Promise<PlannerTool[]> {
   const { composioClient } = await import("@/lib/composio");
-  const rawToolsApi = (composioClient as unknown as Record<string, unknown>).tools;
+  const rawToolsApi = (composioClient as unknown as Record<string, unknown>)
+    .tools;
   if (!isRecord(rawToolsApi)) return [];
 
   const results: PlannerTool[] = [];
@@ -275,47 +294,76 @@ async function fetchComposioTools(args: {
   };
 
   const getRawComposioTools = rawToolsApi.getRawComposioTools;
-  if (typeof getRawComposioTools === "function") {
-    if (args.toolkitSlugs.length > 0) {
-      appendTools(
-        await (getRawComposioTools as (query: object) => Promise<unknown>)({
-          toolkits: args.toolkitSlugs,
-          limit: 30,
-        })
-      );
-    }
-
-    appendTools(
-      await (getRawComposioTools as (query: object) => Promise<unknown>)({
-        search: args.searchQuery,
-        limit: 30,
-      })
-    );
-
-    return results;
-  }
+  const getRaw =
+    typeof getRawComposioTools === "function"
+      ? (query: object) =>
+          (getRawComposioTools as (query: object) => Promise<unknown>)(query)
+      : null;
 
   const get = rawToolsApi.get;
-  if (typeof get === "function") {
-    if (args.toolkitSlugs.length > 0) {
-      appendTools(
-        await (get as (userId: string, filters: object) => Promise<unknown>)(args.processId, {
-          toolkits: args.toolkitSlugs,
-          limit: 30,
-        })
-      );
-    }
+  const getTools =
+    typeof get === "function"
+      ? (query: object) =>
+          (get as (userId: string, filters: object) => Promise<unknown>)(
+            args.processId,
+            query
+          )
+      : null;
 
+  const fetcher = getRaw ?? getTools;
+  if (!fetcher) return [];
+
+  // 1. Fetch by URL-derived toolkit slugs (broad discovery)
+  if (args.toolkitSlugs.length > 0) {
+    try {
+      appendTools(
+        await fetcher({ toolkits: args.toolkitSlugs, limit: 40 })
+      );
+    } catch {
+      // toolkit query failed, continue with search
+    }
+  }
+
+  // 2. Free-text search using the combined step descriptions
+  try {
     appendTools(
-      await (get as (userId: string, filters: object) => Promise<unknown>)(args.processId, {
-        search: args.searchQuery,
-        limit: 30,
-      })
+      await fetcher({ search: args.searchQuery, limit: 30 })
     );
+  } catch {
+    // search query failed
+  }
+
+  // 3. If we still have few results, probe with individual step keywords
+  if (results.length < 5) {
+    const keywords = extractSearchKeywords(args.searchQuery);
+    for (const keyword of keywords.slice(0, 3)) {
+      try {
+        appendTools(await fetcher({ search: keyword, limit: 10 }));
+      } catch {
+        // individual keyword search failed
+      }
+    }
   }
 
   return results;
 }
+
+function extractSearchKeywords(query: string): string[] {
+  const stopWords = new Set([
+    "the", "a", "an", "to", "in", "on", "at", "for", "and", "or", "of",
+    "with", "from", "into", "then", "that", "this", "is", "was", "are",
+  ]);
+  const tokens = query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/g)
+    .filter((t) => t.length >= 3 && !stopWords.has(t));
+  // Deduplicate and return unique keywords
+  return Array.from(new Set(tokens));
+}
+
+// ---------------------------------------------------------------------------
+// Main planner
+// ---------------------------------------------------------------------------
 
 export async function planGeneratedWorkflow({
   processId,
@@ -325,17 +373,15 @@ export async function planGeneratedWorkflow({
 }: PlanGeneratedWorkflowOptions): Promise<GeneratedWorkflowModel> {
   const summarySteps = buildWorkflowSteps(payload, 10);
   const semanticActionCount = payload.trace?.semanticActions.length ?? 0;
-  const deterministicPlanStepCount = payload.trace?.deterministicPlan?.steps.length ?? 0;
-  const detectedTools = detectToolsFromProcess(payload);
-  const toolkitSlugs = Array.from(
-    new Set(
-      detectedTools
-        .map((tool) => TOOL_TO_COMPOSIO_APP[tool.id] ?? null)
-        .filter((slug): slug is string => Boolean(slug))
-    )
-  );
+  const deterministicPlanStepCount =
+    payload.trace?.deterministicPlan?.steps.length ?? 0;
+  const detectedTools = await detectToolsForProcess(payload);
 
-  if (summarySteps.length === 0) {
+  // Dynamic toolkit discovery from URLs
+  const urls = collectProcessUrls(payload);
+  const toolkitSlugs = await deriveToolkitSlugsFromUrls(urls);
+
+  if (payload.activities.length === 0) {
     return {
       version: "1.0",
       engine: "composio-vercel-ai-sdk",
@@ -346,7 +392,8 @@ export async function planGeneratedWorkflow({
       variables: [],
       unresolvedVariables: [],
       metadata: {
-        reason: "No action summary steps available to build a generated workflow.",
+        reason:
+          "No recording activities available to build a generated workflow.",
         deterministicPlanStepCount,
         semanticActionCount,
         toolCandidates: detectedTools.map((tool) => tool.id),
@@ -354,50 +401,120 @@ export async function planGeneratedWorkflow({
     };
   }
 
-  const searchQuery = summarySteps.map((step) => step.description).join(" ").slice(0, 800);
-  const fallbackUrl = collectProcessUrls(payload)[0] ?? null;
+  const searchQuery = summarySteps
+    .map((step) => step.description)
+    .join(" ")
+    .slice(0, 800);
 
-  let tools: PlannerTool[] = [];
+  // Fetch all available tools from Composio (dynamic discovery)
+  let allTools: PlannerTool[] = [];
   let toolSearchError: string | null = null;
   try {
-    tools = await fetchTools({ processId, payload, toolkitSlugs, searchQuery });
+    allTools = await fetchTools({
+      processId,
+      payload,
+      toolkitSlugs,
+      searchQuery,
+    });
   } catch (error) {
-    toolSearchError = error instanceof Error ? error.message : "Tool search failed.";
+    toolSearchError =
+      error instanceof Error ? error.message : "Tool search failed.";
   }
 
-  const toolkitMatchedTools =
-    toolkitSlugs.length === 0
-      ? tools
-      : tools.filter((tool) => tool.toolkitSlug && toolkitSlugs.includes(tool.toolkitSlug));
-  const candidateTools = toolkitMatchedTools.length > 0 ? toolkitMatchedTools : tools;
+  // Build compact recording for LLM context
+  const compactRecording = buildCompactRecording(payload);
+
+  // Build tool catalog for LLM
+  const toolCatalog = allTools.map((t, i) => {
+    const entry: Record<string, unknown> = {
+      index: i,
+      slug: t.slug,
+      toolkit: t.toolkitSlug,
+      name: t.name,
+      description: t.description,
+    };
+    if (t.inputSchema) {
+      const { required, properties } = readSchemaProperties(t.inputSchema);
+      if (Object.keys(properties).length > 0) {
+        entry.requiredInputs = required;
+        entry.inputs = Object.fromEntries(
+          Object.entries(properties).map(([k, v]) => [
+            k,
+            isRecord(v) ? { type: v.type, description: v.description } : v,
+          ])
+        );
+      }
+    }
+    return entry;
+  });
+
+  const apiKey = process.env.AI_GATEWAY_API_KEY;
+
+  // Single LLM call to plan the entire workflow
+  let plannedSteps: z.infer<typeof workflowPlanSchema>["steps"] = [];
+  let llmError: string | null = null;
+
+  if (apiKey && allTools.length > 0) {
+    try {
+      const gateway = createGateway({ apiKey });
+      const { object } = await generateObject({
+        model: gateway("google/gemini-3-flash"),
+        schema: workflowPlanSchema,
+        system: `You are a workflow planner. Given a full browser recording (sequence of user actions) and a catalog of API tools, produce a workflow that reproduces what the user did via API calls.
+
+Rules:
+- Output 3-10 steps that map the user's actions to API tool calls.
+- Each step should pick the BEST matching tool from the catalog (by index). Use -1 only if no tool fits.
+- For each step, infer as many input parameter values as possible from the recording data (URLs visited, text typed, buttons clicked, page titles, etc.).
+- Collapse rapid sequences (e.g. multiple keystrokes) into a single step.
+- Use page titles and domains for context, not raw selectors.
+- For the "inputs" field, use the tool's input parameter names as keys and fill in values from the recording.
+- Only include input values you can confidently infer from the recording. Do not guess.`,
+        prompt: `## Browser Recording Events
+${compactRecording}
+
+## Available API Tools
+${JSON.stringify(toolCatalog, null, 2)}`,
+        temperature: 0,
+        maxOutputTokens: 4096,
+      });
+      plannedSteps = object.steps;
+    } catch (error) {
+      llmError = error instanceof Error ? error.message : "LLM planning call failed.";
+    }
+  } else if (!apiKey) {
+    llmError = "AI_GATEWAY_API_KEY is not configured.";
+  }
+
+  // Fallback: if LLM call failed or no tools, build nodes from summary steps
+  if (plannedSteps.length === 0) {
+    plannedSteps = summarySteps.map((step) => ({
+      title: step.kind,
+      description: step.description,
+      toolIndex: -1,
+      inputs: {},
+    }));
+  }
 
   const nodes: GeneratedWorkflowModel["nodes"] = [];
   const variables: GeneratedWorkflowModel["variables"] = [];
 
-  for (let index = 0; index < summarySteps.length; index += 1) {
-    const step = summarySteps[index];
-    const stepText = `${step.kind} ${step.description}`;
-    const preferredToolkits = inferPreferredToolkits(stepText, toolkitSlugs);
-    const stepTools =
-      preferredToolkits.size > 0
-        ? candidateTools.filter(
-            (tool) => tool.toolkitSlug && preferredToolkits.has(tool.toolkitSlug)
-          )
-        : candidateTools;
-    const selectedTool = pickBestTool(
-      stepText,
-      stepTools,
-      toolkitSlugs
-    );
+  for (let index = 0; index < plannedSteps.length; index += 1) {
+    const planned = plannedSteps[index];
+    const selectedTool =
+      planned.toolIndex >= 0 && planned.toolIndex < allTools.length
+        ? allTools[planned.toolIndex]
+        : null;
+
     if (!selectedTool) {
       nodes.push({
         id: `node-${index + 1}`,
         type: "tool",
-        title: step.kind,
-        description: step.description,
+        title: planned.title,
+        description: planned.description,
         toolId: null,
         actionId: null,
-        defaults: {},
+        defaults: planned.inputs,
         requiredInputs: ["tool_selection"],
         unresolvedInputs: ["tool_selection"],
       });
@@ -411,44 +528,48 @@ export async function planGeneratedWorkflow({
       continue;
     }
 
-    const { required, properties } = readSchemaProperties(selectedTool.inputSchema);
+    const { required, properties } = readSchemaProperties(
+      selectedTool.inputSchema
+    );
     const defaults: Record<string, unknown> = {};
     const unresolvedInputs: string[] = [];
 
-    for (const [key, property] of Object.entries(properties)) {
-      const inferred = inferDefaultValue({
-        key,
-        property,
-        stepDescription: step.description,
-        fallbackUrl,
-      });
-
-      if (inferred) {
-        defaults[key] = inferred.value;
+    // Start with LLM-inferred inputs
+    for (const [key, value] of Object.entries(planned.inputs)) {
+      if (value !== null && value !== undefined && value !== "") {
+        defaults[key] = value;
         variables.push({
           key: `node${index + 1}.${key}`,
-          valueType: inferValueType(property),
+          valueType: inferValueType(
+            isRecord(properties[key]) ? properties[key] : {}
+          ),
           required: required.includes(key),
-          source: inferred.source,
-          defaultValue: inferred.value,
-        });
-      } else if (required.includes(key)) {
-        unresolvedInputs.push(key);
-        variables.push({
-          key: `node${index + 1}.${key}`,
-          valueType: inferValueType(property),
-          required: true,
-          source: "tool_schema",
-          defaultValue: null,
+          source: "recording",
+          defaultValue: value,
         });
       }
+    }
+
+    // Check for remaining required inputs the LLM didn't fill
+    for (const key of required) {
+      if (key in defaults) continue;
+      unresolvedInputs.push(key);
+      variables.push({
+        key: `node${index + 1}.${key}`,
+        valueType: inferValueType(
+          isRecord(properties[key]) ? properties[key] : {}
+        ),
+        required: true,
+        source: "tool_schema",
+        defaultValue: null,
+      });
     }
 
     nodes.push({
       id: `node-${index + 1}`,
       type: "tool",
-      title: step.kind,
-      description: step.description,
+      title: planned.title,
+      description: planned.description,
       toolId: selectedTool.toolkitSlug,
       actionId: selectedTool.slug,
       defaults,
@@ -457,29 +578,45 @@ export async function planGeneratedWorkflow({
     });
   }
 
-  const edges: GeneratedWorkflowModel["edges"] = nodes.slice(1).map((node, index) => ({
-    id: `edge-${nodes[index].id}-${node.id}`,
-    source: nodes[index].id,
-    target: node.id,
-  }));
+  const edges: GeneratedWorkflowModel["edges"] = nodes
+    .slice(1)
+    .map((node, index) => ({
+      id: `edge-${nodes[index].id}-${node.id}`,
+      source: nodes[index].id,
+      target: node.id,
+    }));
 
   const unresolvedVariables = Array.from(
     new Set(
-      nodes.flatMap((node) => node.unresolvedInputs.map((input) => `${node.id}.${input}`))
+      nodes.flatMap((node) =>
+        node.unresolvedInputs.map((input) => `${node.id}.${input}`)
+      )
     )
   );
-  const mappedNodeCount = nodes.filter((node) => Boolean(node.actionId)).length;
+  const mappedNodeCount = nodes.filter((node) =>
+    Boolean(node.actionId)
+  ).length;
 
   const status: GeneratedWorkflowModel["status"] =
-    mappedNodeCount === 0 ? "not_configured" : unresolvedVariables.length > 0 ? "draft" : "ready";
+    mappedNodeCount === 0
+      ? "not_configured"
+      : unresolvedVariables.length > 0
+        ? "draft"
+        : "ready";
 
   const reason =
     mappedNodeCount === 0
-      ? toolSearchError
-        ? `No workflow nodes generated because Composio tool search failed: ${toolSearchError}`
-        : "No matching Composio tools found for the current recording summary."
+      ? llmError && toolSearchError
+        ? `Workflow planning failed: ${llmError} Tool search also failed: ${toolSearchError}`
+        : llmError
+          ? `Workflow planning failed: ${llmError}`
+          : toolSearchError
+            ? `No workflow nodes generated because Composio tool search failed: ${toolSearchError}`
+            : "No matching Composio tools found for the current recording."
       : unresolvedVariables.length > 0
-        ? "Generated workflow draft created with unresolved required inputs."
+        ? llmError
+          ? `Generated workflow draft created with fallback steps (LLM error: ${llmError}). Some required inputs are unresolved.`
+          : "Generated workflow draft created with unresolved required inputs."
         : "Generated workflow is ready for execution.";
 
   return {

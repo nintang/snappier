@@ -19,7 +19,22 @@ function makePayloadWithAiStep(stepDescription: string): ProcessPayload {
 }
 
 describe("planGeneratedWorkflow", () => {
-  it("builds a ready workflow when required fields can be defaulted", async () => {
+  it("stays not_configured when no matching tools are found", async () => {
+    const payload = makePayloadWithAiStep("Analyze dashboard activity");
+
+    const model = await planGeneratedWorkflow({
+      processId: "process-3",
+      payload,
+      fetchTools: async () => [],
+    });
+
+    expect(model.status).toBe("not_configured");
+    expect(model.nodes.length).toBeGreaterThanOrEqual(1);
+    expect(model.nodes[0]?.actionId).toBeNull();
+    expect(model.nodes[0]?.unresolvedInputs).toContain("tool_selection");
+  });
+
+  it("falls back to summary steps when no API key is set", async () => {
     const payload = makePayloadWithAiStep('Search for "treehacks demos" on the web');
 
     const model = await planGeneratedWorkflow({
@@ -43,99 +58,55 @@ describe("planGeneratedWorkflow", () => {
       now: new Date("2026-02-15T00:02:00.000Z"),
     });
 
-    expect(model.status).toBe("ready");
-    expect(model.nodes).toHaveLength(1);
-    expect(model.nodes[0]?.actionId).toBe("WEB_SEARCH");
-    expect(model.nodes[0]?.defaults.query).toContain("treehacks demos");
-    expect(model.unresolvedVariables).toHaveLength(0);
+    // Without AI_GATEWAY_API_KEY the LLM call is skipped, falling back to summary steps
+    expect(model.nodes.length).toBeGreaterThanOrEqual(1);
+    expect(model.nodes[0]?.title).toBeTruthy();
+    expect(model.nodes[0]?.description).toBeTruthy();
   });
 
-  it("marks workflow as draft when required inputs remain unresolved", async () => {
-    const payload = makePayloadWithAiStep("Send update to the team");
+  it("returns empty workflow for empty activities", async () => {
+    const payload: ProcessPayload = {
+      sourceTabId: null,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      completedAt: "2026-01-01T00:01:00.000Z",
+      note: "",
+      video: null,
+      activities: [],
+      trace: null,
+      aiSteps: null,
+    };
 
     const model = await planGeneratedWorkflow({
-      processId: "process-2",
-      payload,
-      fetchTools: async () => [
-        {
-          slug: "SLACK_SEND_MESSAGE",
-          name: "Slack Send Message",
-          description: "Send a message to a slack channel",
-          toolkitSlug: "slack",
-          inputSchema: {
-            type: "object",
-            required: ["channel", "message"],
-            properties: {
-              channel: { type: "string" },
-              message: { type: "string" },
-            },
-          },
-        },
-      ],
-    });
-
-    expect(model.status).toBe("draft");
-    expect(model.nodes).toHaveLength(1);
-    expect(model.nodes[0]?.unresolvedInputs).toContain("channel");
-    expect(model.nodes[0]?.defaults.message).toContain("Send update to the team");
-    expect(model.unresolvedVariables).toContain("node-1.channel");
-  });
-
-  it("stays not_configured when no matching tools are found", async () => {
-    const payload = makePayloadWithAiStep("Analyze dashboard activity");
-
-    const model = await planGeneratedWorkflow({
-      processId: "process-3",
+      processId: "process-empty",
       payload,
       fetchTools: async () => [],
     });
 
     expect(model.status).toBe("not_configured");
-    expect(model.nodes).toHaveLength(1);
-    expect(model.nodes[0]?.actionId).toBeNull();
-    expect(model.nodes[0]?.unresolvedInputs).toContain("tool_selection");
+    expect(model.nodes).toHaveLength(0);
   });
 
-  it("prefers toolkit-matching tools when step text names an app", async () => {
-    const payload = makePayloadWithAiStep("Post follow-up in Slack channel #finance");
+  it("produces edges linking sequential nodes", async () => {
+    const payload = JSON.parse(
+      JSON.stringify(RECORDED_SCREEN_OUTPUT_FIXTURE)
+    ) as ProcessPayload;
+    payload.aiSteps = [
+      { kind: "Navigate", title: "Open page", description: "Navigate to youtube.com" },
+      { kind: "Search", title: "Search", description: 'Search for "cats"' },
+      { kind: "Click", title: "Click result", description: "Click on first result" },
+    ];
 
     const model = await planGeneratedWorkflow({
-      processId: "process-4",
+      processId: "process-edges",
       payload,
-      fetchTools: async () => [
-        {
-          slug: "ABLY_PUBLISH_MESSAGE_TO_CHANNEL",
-          name: "Publish message",
-          description: "Send message to channel",
-          toolkitSlug: "ably",
-          inputSchema: {
-            type: "object",
-            required: ["channel_id", "message_data"],
-            properties: {
-              channel_id: { type: "string" },
-              message_data: { type: "string" },
-            },
-          },
-        },
-        {
-          slug: "SLACK_SENDS_A_MESSAGE_TO_A_SLACK_CHANNEL",
-          name: "Send message to Slack channel",
-          description: "Post text in a slack channel",
-          toolkitSlug: "slack",
-          inputSchema: {
-            type: "object",
-            required: ["channel", "text"],
-            properties: {
-              channel: { type: "string" },
-              text: { type: "string" },
-            },
-          },
-        },
-      ],
+      fetchTools: async () => [],
     });
 
-    expect(model.nodes).toHaveLength(1);
-    expect(model.nodes[0]?.toolId).toBe("slack");
-    expect(model.nodes[0]?.actionId).toBe("SLACK_SENDS_A_MESSAGE_TO_A_SLACK_CHANNEL");
+    expect(model.nodes.length).toBeGreaterThanOrEqual(3);
+    expect(model.edges.length).toBe(model.nodes.length - 1);
+    for (let i = 0; i < model.edges.length; i++) {
+      expect(model.edges[i]?.source).toBe(model.nodes[i]?.id);
+      expect(model.edges[i]?.target).toBe(model.nodes[i + 1]?.id);
+    }
   });
 });

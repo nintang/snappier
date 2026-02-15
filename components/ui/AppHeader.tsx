@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { Puzzle } from "lucide-react";
 import styles from "./AppHeader.module.css";
 
 type AppHeaderProps = {
-  activeNav: "start" | "studio" | "runs";
+  activeNav: "start" | "runs" | "connections";
+  extensionConnected?: boolean | null;
 };
 
-export function AppHeader({ activeNav }: AppHeaderProps) {
+export function AppHeader({ activeNav, extensionConnected }: AppHeaderProps) {
   return (
     <header className={styles.header}>
       <div className={styles.left}>
@@ -24,23 +26,26 @@ export function AppHeader({ activeNav }: AppHeaderProps) {
             href="/start"
             className={`${styles.navLink} ${activeNav === "start" ? styles.navLinkActive : ""}`}
           >
-            Start
-          </Link>
-          <Link
-            href="/runs"
-            className={`${styles.navLink} ${activeNav === "studio" ? styles.navLinkActive : ""}`}
-          >
-            Studio
+            New
           </Link>
           <Link
             href="/runs"
             className={`${styles.navLink} ${activeNav === "runs" ? styles.navLinkActive : ""}`}
           >
-            Runs
+            Workflows
+          </Link>
+          <Link
+            href="/connections"
+            className={`${styles.navLink} ${activeNav === "connections" ? styles.navLinkActive : ""}`}
+          >
+            Connections
           </Link>
         </nav>
       </div>
       <div className={styles.right}>
+        {extensionConnected !== null && extensionConnected !== undefined && (
+          <Puzzle size={16} className={extensionConnected ? styles.extIconOn : styles.extIconOff} />
+        )}
         <div className={styles.avatar}>
           <span>AE</span>
         </div>

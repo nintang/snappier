@@ -200,15 +200,25 @@ export async function saveRun(record: RunRecord): Promise<void> {
   await writeFile(getRunFilePath(path.basename(record.id)), JSON.stringify(record), "utf8");
 }
 
+// In-memory per-run lock to prevent concurrent read-modify-write races
+const runLocks = new Map<string, Promise<unknown>>();
+
 export async function updateRun(
   id: string,
   updater: (current: RunRecord) => RunRecord
 ): Promise<RunRecord | null> {
-  const current = await getRun(id);
-  if (!current) return null;
-  const next = updater(current);
-  await saveRun(next);
-  return next;
+  // Chain this update after any pending update for the same run
+  const previous = runLocks.get(id) ?? Promise.resolve();
+  const current = previous.then(async () => {
+    const record = await getRun(id);
+    if (!record) return null;
+    const next = updater(record);
+    await saveRun(next);
+    return next;
+  });
+  // Swallow rejections in the chain so future updates aren't blocked
+  runLocks.set(id, current.catch(() => {}));
+  return current;
 }
 
 export async function listRuns(limit = 100): Promise<RunRecord[]> {
@@ -326,7 +336,7 @@ export async function markRunCompleted(
         if (step.status === "pending") {
           return {
             ...step,
-            status: status === "succeeded" ? "skipped" : "skipped",
+            status: "skipped" as const,
             completedAt: step.completedAt || completedAt,
           };
         }

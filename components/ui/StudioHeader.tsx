@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, Save, Play, Plug, RotateCcw, Check } from "lucide-react";
+import { ArrowLeft, Download, Play, Plug, RotateCcw, Check } from "lucide-react";
 import styles from "./StudioHeader.module.css";
 
 type StudioHeaderProps = {

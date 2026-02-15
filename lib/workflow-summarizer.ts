@@ -18,6 +18,8 @@ function filterActivities(activities: ProcessActivity[]): ProcessActivity[] {
   return activities.filter((a) => {
     if (NOISE_TYPES.has(a.type)) return false;
     if (a.details?.changeReason === "heartbeat") return false;
+    // Skip initial tab snapshots — pre-existing tabs at recording start
+    if (a.type === "page.navigation" && a.details?.trigger === "initial_snapshot") return false;
     return true;
   });
 }
@@ -89,7 +91,7 @@ export async function summarizeWorkflow(
   const gateway = createGateway({ apiKey });
 
   const { object: steps } = await generateObject({
-    model: gateway("anthropic/claude-3.5-haiku"),
+    model: gateway("google/gemini-3-flash"),
     schema: workflowStepSchema,
     output: "array",
     system: SYSTEM_PROMPT,

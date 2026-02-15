@@ -7,6 +7,44 @@ type Params = {
   params: Promise<{ id: string }>;
 };
 
+const aiSummaryInFlight = new Set<string>();
+const aiSummaryLastAttemptAt = new Map<string, number>();
+const AI_SUMMARY_BACKFILL_COOLDOWN_MS = 30_000;
+
+function shouldBackfillAiSummary(processId: string, hasAiSteps: boolean) {
+  if (hasAiSteps) return false;
+  if (!process.env.AI_GATEWAY_API_KEY) return false;
+  if (aiSummaryInFlight.has(processId)) return false;
+
+  const now = Date.now();
+  const lastAttemptAt = aiSummaryLastAttemptAt.get(processId);
+  if (typeof lastAttemptAt === "number" && now - lastAttemptAt < AI_SUMMARY_BACKFILL_COOLDOWN_MS) {
+    return false;
+  }
+
+  aiSummaryLastAttemptAt.set(processId, now);
+  return true;
+}
+
+function backfillAiSummary(processId: string, payload: Awaited<ReturnType<typeof getProcessResult>>) {
+  if (!payload) return;
+  if (!shouldBackfillAiSummary(processId, Boolean(payload.aiSteps?.length))) return;
+
+  aiSummaryInFlight.add(processId);
+  summarizeWorkflow(payload)
+    .then((aiSteps) => {
+      if (aiSteps.length > 0) {
+        return patchProcessAiSteps(processId, aiSteps);
+      }
+    })
+    .catch(() => {
+      // best effort backfill only
+    })
+    .finally(() => {
+      aiSummaryInFlight.delete(processId);
+    });
+}
+
 export async function GET(_: Request, context: Params) {
   const { id } = await context.params;
   const payload = await getProcessResult(id);
@@ -18,16 +56,8 @@ export async function GET(_: Request, context: Params) {
     );
   }
 
-  // Lazy backfill: if no AI steps yet, trigger summarization in background
-  if (!payload.aiSteps || payload.aiSteps.length === 0) {
-    summarizeWorkflow(payload)
-      .then((aiSteps) => {
-        if (aiSteps.length > 0) {
-          return patchProcessAiSteps(id, aiSteps);
-        }
-      })
-      .catch(() => {});
-  }
+  // Lazy backfill (guarded): avoid duplicate summarize runs during polling/refresh.
+  backfillAiSummary(id, payload);
 
   return NextResponse.json(payload);
 }
@@ -41,6 +71,8 @@ export async function DELETE(_: Request, context: Params) {
   }
 
   await deleteGeneratedWorkflowDraft(id);
+  aiSummaryInFlight.delete(id);
+  aiSummaryLastAttemptAt.delete(id);
 
   return NextResponse.json({ ok: true });
 }
