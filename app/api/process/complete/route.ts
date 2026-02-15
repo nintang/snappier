@@ -1,14 +1,13 @@
 import {
   activitiesFromRawEvents,
   buildTraceFromLegacyActivities,
+  createDefaultProcessAnalysisState,
   normalizeActivities,
   normalizeTraceV2,
-  patchProcessAiSteps,
   saveProcessResult,
   saveProcessVideo,
   type ProcessPayload,
 } from "@/lib/process-store";
-import { summarizeWorkflow } from "@/lib/workflow-summarizer";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
@@ -74,6 +73,11 @@ export async function POST(request: Request) {
     activities,
     trace,
     aiSteps: null,
+    analysis: createDefaultProcessAnalysisState({
+      hasVideo: true,
+      hasAiSteps: false,
+      timestamp: completedAt,
+    }),
   };
   await saveProcessResult(processId, savedPayload);
 
@@ -84,17 +88,6 @@ export async function POST(request: Request) {
   if (!videoSaved) {
     return NextResponse.json({ error: "Failed to store video" }, { status: 500 });
   }
-
-  // Fire-and-forget: summarize with LLM in background
-  summarizeWorkflow(savedPayload)
-    .then((aiSteps) => {
-      if (aiSteps.length > 0) {
-        return patchProcessAiSteps(processId, aiSteps);
-      }
-    })
-    .catch(() => {
-      // Graceful degradation — UI falls back to heuristic steps
-    });
 
   return NextResponse.json({ processId });
 }

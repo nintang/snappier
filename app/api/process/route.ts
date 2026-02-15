@@ -1,10 +1,10 @@
 import {
   activitiesFromRawEvents,
   buildTraceFromLegacyActivities,
+  createDefaultProcessAnalysisState,
   listProcessResults,
   normalizeActivities,
   normalizeTraceV2,
-  patchProcessAiSteps,
   saveProcessResult,
   saveProcessVideo,
   type ProcessPayload,
@@ -15,7 +15,6 @@ import {
   inferSourceLabel,
   inferWorkflowName,
 } from "@/lib/process-presenter";
-import { summarizeWorkflow } from "@/lib/workflow-summarizer";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
@@ -98,6 +97,11 @@ export async function POST(request: Request) {
     activities = activitiesFromRawEvents(trace.rawEvents);
   }
 
+  const hasInlineVideo =
+    Boolean(body.video?.mimeType) &&
+    typeof body.video?.base64 === "string" &&
+    Boolean(body.video.base64.trim());
+
   const processId = randomUUID();
   await saveProcessResult(processId, {
     note: body.note,
@@ -108,39 +112,25 @@ export async function POST(request: Request) {
     activities,
     trace,
     aiSteps: null,
+    analysis: createDefaultProcessAnalysisState({
+      hasVideo: hasInlineVideo,
+      hasAiSteps: false,
+      timestamp: body.completedAt,
+    }),
   });
 
-  if (body.video?.mimeType && typeof body.video.base64 === "string" && body.video.base64.trim()) {
+  if (hasInlineVideo) {
+    const videoPayload = body.video as NonNullable<ProcessRequestBody["video"]>;
+    const mimeType = videoPayload.mimeType || "video/webm";
+    const bytes = new Uint8Array(Buffer.from(videoPayload.base64 || "", "base64"));
     const videoSaved = await saveProcessVideo(processId, {
-      mimeType: body.video.mimeType,
-      bytes: new Uint8Array(Buffer.from(body.video.base64, "base64")),
+      mimeType,
+      bytes,
     });
     if (!videoSaved) {
       return NextResponse.json({ error: "Failed to store video" }, { status: 500 });
     }
   }
-
-  const savedPayload: ProcessPayload = {
-    note: body.note,
-    startedAt: body.startedAt,
-    completedAt: body.completedAt,
-    sourceTabId,
-    video: null,
-    activities,
-    trace,
-    aiSteps: null,
-  };
-
-  // Fire-and-forget: summarize with LLM in background
-  summarizeWorkflow(savedPayload)
-    .then((aiSteps) => {
-      if (aiSteps.length > 0) {
-        return patchProcessAiSteps(processId, aiSteps);
-      }
-    })
-    .catch(() => {
-      // Graceful degradation — UI falls back to heuristic steps
-    });
 
   return NextResponse.json({ processId });
 }

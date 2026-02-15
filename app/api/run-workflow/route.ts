@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { inferSourceLabel, inferWorkflowName } from "@/lib/process-presenter";
+import { buildWorkflowSteps, inferSourceLabel, inferWorkflowName } from "@/lib/process-presenter";
 import { getProcessResult } from "@/lib/process-store";
 import { appendRunLog, createRun, markRunCompleted } from "@/lib/run-store";
 import { getGeneratedWorkflowDraft } from "@/lib/generated-workflow-store";
@@ -24,9 +24,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Process "${processId}" not found` }, { status: 404 });
     }
 
-    const semanticActions = processData.trace?.semanticActions ?? [];
-    if (semanticActions.length === 0) {
-      return NextResponse.json({ error: "No semantic actions found for this process" }, { status: 400 });
+    const summarySteps = buildWorkflowSteps(processData);
+    if (summarySteps.length === 0) {
+      return NextResponse.json({ error: "No actionable steps found for this process" }, { status: 400 });
     }
 
     const run = await createRun({
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
 
     await appendRunLog(
       run.id,
-      `Workflow execution queued with ${semanticActions.length} semantic actions and ${generatedWorkflow.nodes.length} tool steps.`
+      `Workflow execution queued with ${summarySteps.length} summary steps and ${generatedWorkflow.nodes.length} tool steps.`
     );
 
     void executeWorkflow({
