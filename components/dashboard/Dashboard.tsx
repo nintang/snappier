@@ -36,6 +36,19 @@ type ProcessListResponse = {
   processes?: ProcessSummary[];
 };
 
+type UploadedVideoRef = {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+};
+
+type SignedUploadResponse = {
+  uploadUrl: string;
+  method?: string;
+  headers?: Record<string, string>;
+  uploadedVideo: UploadedVideoRef;
+};
+
 export function Dashboard() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -89,6 +102,43 @@ export function Dashboard() {
   // stopRecording needs to be declared before startRecording references it
   const stopRecordingRef = useRef<(() => Promise<void>) | undefined>(undefined);
 
+  const uploadVideoDirect = useCallback(async (video: Blob, fileName: string) => {
+    const mimeType = video.type || "video/webm";
+    const targetResponse = await fetch("/api/process/upload-url", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        fileName,
+        mimeType,
+        sizeBytes: video.size,
+      }),
+    });
+    if (!targetResponse.ok) {
+      let message = `Failed to prepare upload (${targetResponse.status})`;
+      try {
+        const payload = (await targetResponse.json()) as { error?: string };
+        if (payload?.error) message = payload.error;
+      } catch {
+        // Best effort only.
+      }
+      throw new Error(message);
+    }
+
+    const target = (await targetResponse.json()) as SignedUploadResponse;
+    const uploadResponse = await fetch(target.uploadUrl, {
+      method: target.method || "PUT",
+      headers: target.headers,
+      body: video,
+    });
+    if (!uploadResponse.ok) {
+      throw new Error(`Storage upload failed with status ${uploadResponse.status}`);
+    }
+
+    return target.uploadedVideo;
+  }, []);
+
   const stopRecording = useCallback(async () => {
     const recorder = recorderRef.current;
     if (!recorder || recorder.state !== "recording") return;
@@ -124,19 +174,24 @@ export function Dashboard() {
     const completedAt = new Date().toISOString();
 
     setRecordingState("uploading");
-    setStatusText("Uploading recording for AI analysis...");
-
-    const formData = new FormData();
-    formData.append("sourceTabId", sourceTabId || "");
-    formData.append("startedAt", startedAtRef.current || completedAt);
-    formData.append("completedAt", completedAt);
-    formData.append("note", "Browser recording captured from dashboard");
-    formData.append("video", videoBlob, "browser-recording.webm");
+    setStatusText("Uploading recording to storage...");
 
     try {
+      const uploadedVideo = await uploadVideoDirect(videoBlob, "browser-recording.webm");
+      setStatusText("Finalizing process for AI analysis...");
+
       const response = await fetch("/api/process/complete", {
         method: "POST",
-        body: formData,
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          sourceTabId: sourceTabId || null,
+          startedAt: startedAtRef.current || completedAt,
+          completedAt,
+          note: "Browser recording captured from dashboard",
+          uploadedVideo,
+        }),
       });
 
       if (!response.ok) {
@@ -155,7 +210,7 @@ export function Dashboard() {
     chunksRef.current = [];
     startedAtRef.current = null;
     setResolution(null);
-  }, [sourceTabId, router, stopStreamTracks]);
+  }, [sourceTabId, router, stopStreamTracks, uploadVideoDirect]);
 
   // Keep stopRecordingRef in sync
   stopRecordingRef.current = stopRecording;
@@ -163,21 +218,27 @@ export function Dashboard() {
   const uploadRecordingFile = useCallback(
     async (file: File) => {
       setRecordingState("uploading");
-      setStatusText(`Uploading ${file.name}...`);
+      setStatusText(`Uploading ${file.name} to storage...`);
 
       const startedAt = new Date().toISOString();
       const completedAt = startedAt;
-      const formData = new FormData();
-      formData.append("sourceTabId", sourceTabId || "");
-      formData.append("startedAt", startedAt);
-      formData.append("completedAt", completedAt);
-      formData.append("note", `Uploaded recording: ${file.name}`);
-      formData.append("video", file, file.name);
 
       try {
+        const uploadedVideo = await uploadVideoDirect(file, file.name);
+        setStatusText("Finalizing uploaded recording...");
+
         const response = await fetch("/api/process/complete", {
           method: "POST",
-          body: formData,
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            sourceTabId: sourceTabId || null,
+            startedAt,
+            completedAt,
+            note: `Uploaded recording: ${file.name}`,
+            uploadedVideo,
+          }),
         });
 
         if (!response.ok) {
@@ -192,7 +253,7 @@ export function Dashboard() {
         setRecordingState("idle");
       }
     },
-    [router, sourceTabId]
+    [router, sourceTabId, uploadVideoDirect]
   );
 
   const handleUploadInputChange = useCallback(
@@ -375,9 +436,7 @@ export function Dashboard() {
                   animate={{ opacity: 1 }}
                   transition={{ delay: 0.3, duration: 0.5 }}
                 >
-                  {recordingState === "uploading" || recordingState === "stopping"
-                    ? statusText
-                    : "Record a workflow in your browser or upload a recording to get started."}
+                  Record a workflow in your browser or upload a recording to get started.
                 </motion.p>
                 <motion.div
                   className={styles.ctaRow}
@@ -421,8 +480,13 @@ export function Dashboard() {
                   hidden
                   onChange={handleUploadInputChange}
                 />
-                {statusText && (
-                  <p className={styles.statusText}>{statusText}</p>
+                {(recordingState === "uploading" || recordingState === "stopping") && statusText && (
+                  <div className={styles.uploadBar}>
+                    <div className={styles.uploadBarTrack}>
+                      <div className={styles.uploadBarFill} />
+                    </div>
+                    <p className={styles.uploadBarText}>{statusText}</p>
+                  </div>
                 )}
               </>
             )}

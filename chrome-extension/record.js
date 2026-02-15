@@ -77,6 +77,40 @@ async function resolveAppOrigin() {
   return APP_ORIGIN_CANDIDATES[0];
 }
 
+async function prepareSignedUpload(appOrigin, videoBlob, fileName) {
+  const mimeType = (videoBlob && videoBlob.type) || "video/webm";
+  const response = await fetch(`${appOrigin}/api/process/upload-url`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      fileName,
+      mimeType,
+      sizeBytes: videoBlob.size,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to prepare upload (${response.status})`);
+  }
+
+  return response.json();
+}
+
+async function uploadToSignedUrl(target, videoBlob) {
+  const response = await fetch(target.uploadUrl, {
+    method: target.method || "PUT",
+    headers: target.headers,
+    body: videoBlob,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Storage upload failed with status ${response.status}`);
+  }
+}
+
 function setStatus(text) {
   statusEl.textContent = text;
 }
@@ -555,26 +589,33 @@ async function stopRecording() {
   const trace = buildTrace(rawEvents, sessionId, startedAt || completedAt, completedAt, videoOffsetMs);
   const legacyActivities = toLegacyActivities(rawEvents);
 
-  const formData = new FormData();
-  formData.append("sourceTabId", Number.isFinite(sourceTabId) ? String(sourceTabId) : "");
-  formData.append("startedAt", startedAt || completedAt);
-  formData.append("completedAt", completedAt);
-  formData.append("note", "Browser recording completed from extension");
-  formData.append("video", videoBlob, "browser-recording.webm");
-  formData.append("trace", JSON.stringify(trace));
-  formData.append("activities", JSON.stringify(legacyActivities));
-
   if (rawEvents.length > 0) {
-    setStatus(`Uploading recording and ${rawEvents.length} trace events...`);
+    setStatus(`Uploading recording and ${rawEvents.length} trace events to storage...`);
   } else {
-    setStatus("Uploading recording...");
+    setStatus("Uploading recording to storage...");
   }
 
   try {
     const appOrigin = await resolveAppOrigin();
+    const uploadTarget = await prepareSignedUpload(appOrigin, videoBlob, "browser-recording.webm");
+    await uploadToSignedUrl(uploadTarget, videoBlob);
+
+    setStatus("Finalizing process...");
     const response = await fetch(`${appOrigin}/api/process/complete`, {
       method: "POST",
-      body: formData,
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        sourceTabId: Number.isFinite(sourceTabId) ? sourceTabId : null,
+        startedAt: startedAt || completedAt,
+        completedAt,
+        note: "Browser recording completed from extension",
+        trace,
+        activities: legacyActivities,
+        uploadedVideo: uploadTarget.uploadedVideo,
+      }),
     });
 
     if (!response.ok) {
