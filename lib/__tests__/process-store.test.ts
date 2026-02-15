@@ -1,9 +1,13 @@
 import path from "node:path";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 import {
+  createDefaultProcessAnalysisState,
   getProcessResult,
+  normalizeAiWorkflowSteps,
+  patchProcessAiSteps,
+  patchProcessAnalysis,
   normalizeRawEvents,
   normalizeSemanticActions,
   saveProcessResult,
@@ -211,6 +215,135 @@ describe("normalizeSemanticActions", () => {
   });
 });
 
+describe("normalizeAiWorkflowSteps", () => {
+  it("accepts enriched Gemini step metadata and clamps numeric fields", () => {
+    const steps = normalizeAiWorkflowSteps([
+      {
+        kind: "Click",
+        title: "Open compose",
+        description: "Click \"Compose\" in Gmail.",
+        startMs: 1200.9,
+        endMs: 950,
+        confidence: 1.8,
+        pageUrl: "https://mail.google.com/mail/u/0/#inbox",
+        intent: "Start writing an email",
+        uiAction: "clicked",
+        target: "Compose button",
+        evidence: "The compose button is highlighted in the left rail.",
+      },
+      {
+        kind: "Type",
+        title: "Invalid URL sample",
+        description: "Type in subject line.",
+        pageUrl: "javascript:alert(1)",
+        confidence: "0.42",
+      },
+      {
+        kind: 10,
+        title: "bad",
+        description: "bad",
+      },
+    ]);
+
+    expect(steps).toHaveLength(2);
+    expect(steps[0]).toMatchObject({
+      kind: "Click",
+      title: "Open compose",
+      description: "Click \"Compose\" in Gmail.",
+      startMs: 1200,
+      endMs: 1200,
+      confidence: 1,
+      pageUrl: "https://mail.google.com/mail/u/0/#inbox",
+      intent: "Start writing an email",
+      uiAction: "clicked",
+      target: "Compose button",
+    });
+
+    expect(steps[1]?.pageUrl).toBeUndefined();
+    expect(steps[1]?.confidence).toBeUndefined();
+  });
+});
+
+describe("process analysis state", () => {
+  it("defaults analysis state from video and ai steps when loading old payloads", async () => {
+    const processId = `analysis-default-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    await saveProcessResult(processId, {
+      sourceTabId: null,
+      startedAt: "2026-02-15T00:00:00.000Z",
+      completedAt: "2026-02-15T00:00:10.000Z",
+      note: "analysis default",
+      video: null,
+      activities: [],
+      trace: null,
+      aiSteps: null,
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: false,
+      }),
+    });
+
+    const filePath = path.join(process.cwd(), ".process-store", `${processId}.json`);
+    const raw = JSON.parse(await readFile(filePath, "utf8")) as Record<string, unknown>;
+    delete raw.analysis;
+    raw.video = {
+      mimeType: "video/webm",
+      fileName: `${processId}.webm`,
+      sizeBytes: 100,
+    };
+    await writeFile(filePath, JSON.stringify(raw), "utf8");
+
+    const hydrated = await getProcessResult(processId);
+    expect(hydrated?.analysis.status).toBe("idle");
+    expect(hydrated?.analysis.progress).toBe(0);
+    await rm(filePath, { force: true });
+  });
+
+  it("uses locked updates for ai steps and analysis patches", async () => {
+    const processId = `analysis-lock-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    await saveProcessResult(processId, {
+      sourceTabId: null,
+      startedAt: "2026-02-15T00:00:00.000Z",
+      completedAt: "2026-02-15T00:00:10.000Z",
+      note: "analysis lock",
+      video: {
+        mimeType: "video/webm",
+        fileName: `${processId}.webm`,
+        sizeBytes: 10,
+      },
+      activities: [],
+      trace: null,
+      aiSteps: null,
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: true,
+        hasAiSteps: false,
+      }),
+    });
+
+    await Promise.all([
+      patchProcessAnalysis(processId, {
+        status: "processing",
+        progress: 45,
+        message: "Processing...",
+      }),
+      patchProcessAiSteps(processId, [
+        {
+          kind: "Click",
+          title: "Open",
+          description: "Click open",
+          startMs: 0,
+          endMs: 1000,
+        },
+      ]),
+    ]);
+
+    const hydrated = await getProcessResult(processId);
+    expect(hydrated?.aiSteps?.length).toBe(1);
+    expect(hydrated?.analysis.status).toBe("completed");
+    expect(hydrated?.analysis.progress).toBe(100);
+    await rm(path.join(process.cwd(), ".process-store", `${processId}.json`), { force: true });
+  });
+});
+
 describe("compact trace persistence", () => {
   it("stores url table + filtered actions and dedupes consecutive click bursts", async () => {
     const processId = `trace-compact-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -295,6 +428,11 @@ describe("compact trace persistence", () => {
         },
       },
       aiSteps: null,
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: false,
+        timestamp: completedAt,
+      }),
     });
 
     const filePath = path.join(process.cwd(), ".process-store", `${processId}.json`);

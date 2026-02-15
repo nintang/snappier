@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProcessPayload } from "@/lib/process-store";
+import {
+  createDefaultProcessAnalysisState,
+  type ProcessPayload,
+} from "@/lib/process-store";
 import { RECORDED_SCREEN_OUTPUT_FIXTURE } from "@/lib/__tests__/fixtures/recorded-screen-output.fixture";
 import { planGeneratedWorkflow } from "@/lib/workflow-planner";
 
@@ -15,6 +18,10 @@ function makePayloadWithAiStep(stepDescription: string): ProcessPayload {
       description: stepDescription,
     },
   ];
+  payload.analysis = createDefaultProcessAnalysisState({
+    hasVideo: Boolean(payload.video),
+    hasAiSteps: true,
+  });
   return payload;
 }
 
@@ -74,6 +81,10 @@ describe("planGeneratedWorkflow", () => {
       activities: [],
       trace: null,
       aiSteps: null,
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: false,
+      }),
     };
 
     const model = await planGeneratedWorkflow({
@@ -86,6 +97,40 @@ describe("planGeneratedWorkflow", () => {
     expect(model.nodes).toHaveLength(0);
   });
 
+  it("builds fallback nodes from ai steps when activities are empty", async () => {
+    const payload: ProcessPayload = {
+      sourceTabId: null,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      completedAt: "2026-01-01T00:01:00.000Z",
+      note: "video-only",
+      video: null,
+      activities: [],
+      trace: null,
+      aiSteps: [
+        {
+          kind: "Navigate",
+          title: "Open docs",
+          description: "Navigate to docs.google.com",
+          pageUrl: "https://docs.google.com/",
+        },
+      ],
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: true,
+      }),
+    };
+
+    const model = await planGeneratedWorkflow({
+      processId: "process-ai-only",
+      payload,
+      fetchTools: async () => [],
+    });
+
+    expect(model.status).toBe("not_configured");
+    expect(model.nodes.length).toBeGreaterThan(0);
+    expect(model.nodes[0]?.title).toBe("Navigate");
+  });
+
   it("produces edges linking sequential nodes", async () => {
     const payload = JSON.parse(
       JSON.stringify(RECORDED_SCREEN_OUTPUT_FIXTURE)
@@ -95,6 +140,10 @@ describe("planGeneratedWorkflow", () => {
       { kind: "Search", title: "Search", description: 'Search for "cats"' },
       { kind: "Click", title: "Click result", description: "Click on first result" },
     ];
+    payload.analysis = createDefaultProcessAnalysisState({
+      hasVideo: Boolean(payload.video),
+      hasAiSteps: true,
+    });
 
     const model = await planGeneratedWorkflow({
       processId: "process-edges",

@@ -3,10 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   buildGeneratedWorkflowSteps,
   buildRecordingTimestamps,
+  buildWorkflowSteps,
+  collectProcessUrls,
   findActiveTimestampId,
   type WorkflowStep,
 } from "@/lib/process-presenter";
-import type { ProcessPayload } from "@/lib/process-store";
+import {
+  createDefaultProcessAnalysisState,
+  type ProcessPayload,
+} from "@/lib/process-store";
 
 describe("buildRecordingTimestamps", () => {
   it("builds start/end intervals from ordered steps and keeps last interval non-zero", () => {
@@ -18,6 +23,7 @@ describe("buildRecordingTimestamps", () => {
         enabled: true,
         startMs: 0,
         endMs: 0,
+        source: "generated",
       },
       {
         id: "b",
@@ -26,6 +32,7 @@ describe("buildRecordingTimestamps", () => {
         enabled: true,
         startMs: 1500,
         endMs: 1600,
+        source: "generated",
       },
       {
         id: "c",
@@ -34,6 +41,7 @@ describe("buildRecordingTimestamps", () => {
         enabled: true,
         startMs: 2500,
         endMs: 2500,
+        source: "generated",
       },
     ];
 
@@ -105,6 +113,10 @@ describe("buildGeneratedWorkflowSteps", () => {
       video: null,
       activities: [],
       aiSteps: null,
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: false,
+      }),
       trace: {
         version: "2.0",
         sessionId: "session-1",
@@ -149,9 +161,54 @@ describe("buildGeneratedWorkflowSteps", () => {
       video: null,
       activities: [],
       aiSteps: null,
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: false,
+      }),
       trace: null,
     };
 
     expect(buildGeneratedWorkflowSteps(payload)).toEqual([]);
+  });
+});
+
+describe("buildWorkflowSteps (ai steps)", () => {
+  it("uses ai step timing metadata and includes ai URLs in collection", () => {
+    const payload: ProcessPayload = {
+      sourceTabId: 1,
+      startedAt: "2026-02-14T00:00:00.000Z",
+      completedAt: "2026-02-14T00:00:30.000Z",
+      note: "ai-summary",
+      video: null,
+      activities: [],
+      aiSteps: [
+        {
+          kind: "Navigate",
+          title: "Open Gmail",
+          description: "Navigate to Gmail inbox.",
+          startMs: 500,
+          endMs: 2500,
+          pageUrl: "https://mail.google.com/mail/u/0/#inbox",
+        },
+        {
+          kind: "Click",
+          title: "Open Compose",
+          description: "Click compose.",
+        },
+      ],
+      analysis: createDefaultProcessAnalysisState({
+        hasVideo: false,
+        hasAiSteps: true,
+      }),
+      trace: null,
+    };
+
+    const steps = buildWorkflowSteps(payload);
+    expect(steps).toHaveLength(2);
+    expect(steps[0]).toMatchObject({ startMs: 500, endMs: 2500 });
+    expect(steps[1]).toMatchObject({ startMs: 1000, endMs: 2000 });
+
+    const urls = collectProcessUrls(payload);
+    expect(urls).toContain("https://mail.google.com/mail/u/0/#inbox");
   });
 });

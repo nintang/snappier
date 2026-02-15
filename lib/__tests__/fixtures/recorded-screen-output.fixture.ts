@@ -1,4 +1,7 @@
-import type { ProcessPayload } from "@/lib/process-store";
+import {
+  createDefaultProcessAnalysisState,
+  type ProcessPayload,
+} from "@/lib/process-store";
 
 /**
  * Code-derived fixture that mirrors the recorder output contract:
@@ -199,4 +202,9 @@ export const RECORDED_SCREEN_OUTPUT_FIXTURE: ProcessPayload = {
     videoOffsetMs: 80,
   },
   aiSteps: null,
+  analysis: createDefaultProcessAnalysisState({
+    hasVideo: false,
+    hasAiSteps: false,
+    timestamp: "2026-02-15T10:00:20.000Z",
+  }),
 };

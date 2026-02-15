@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProcessPayload } from "@/lib/process-store";
+import {
+  createDefaultProcessAnalysisState,
+  type ProcessPayload,
+} from "@/lib/process-store";
 import {
   buildActionSummaryModel,
   buildGeneratedWorkflowModel,
@@ -16,6 +19,11 @@ function makeBasePayload(): ProcessPayload {
     video: null,
     activities: [],
     aiSteps: null,
+    analysis: createDefaultProcessAnalysisState({
+      hasVideo: false,
+      hasAiSteps: false,
+      timestamp: "2026-02-15T00:01:00.000Z",
+    }),
     trace: {
       version: "2.0",
       sessionId: "s-1",
