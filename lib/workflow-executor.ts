@@ -1,6 +1,6 @@
 import { generateText, stepCountIs } from "ai";
 import { createGateway } from "@ai-sdk/gateway";
-import { getToolsForUser } from "@/lib/composio";
+import { getToolsForUser, createToolRouterSession } from "@/lib/composio";
 import {
   appendRunLog,
   markRunStarted,
@@ -148,25 +148,41 @@ export async function executeWorkflow({
       return;
     }
 
-    // Pre-load tools grouped by toolkit slug so each step only sees relevant tools
+    // Try tool router session first, fall back to manual per-toolkit loading
+    let routerTools: Record<string, unknown> | null = null;
+    try {
+      const session = await createToolRouterSession(entityId, toolkitSlugs);
+      routerTools = (await session.tools()) as Record<string, unknown>;
+      await appendRunLog(
+        runId,
+        `Tool router session created (${session.sessionId}). Loaded tools for: ${toolkitSlugs.join(", ")}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Tool router failed.";
+      await appendRunLog(runId, `Tool router unavailable (${message}), falling back to manual tool loading.`);
+    }
+
+    // Fallback: manual per-toolkit loading if tool router failed
     const toolsBySlug = new Map<string, Record<string, unknown>>();
-    for (const slug of toolkitSlugs) {
-      try {
-        const tools = (await getToolsForUser(entityId, [slug])) as Record<string, unknown>;
-        toolsBySlug.set(slug, tools);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Tool loading failed.";
-        await appendRunLog(runId, `Failed to load Composio tools for "${slug}": ${message}`);
+    if (!routerTools) {
+      for (const slug of toolkitSlugs) {
+        try {
+          const tools = (await getToolsForUser(entityId, [slug])) as Record<string, unknown>;
+          toolsBySlug.set(slug, tools);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Tool loading failed.";
+          await appendRunLog(runId, `Failed to load Composio tools for "${slug}": ${message}`);
+        }
       }
-    }
 
-    if (toolsBySlug.size === 0) {
-      await appendRunLog(runId, "Failed to load any Composio tools.");
-      await markRunCompleted(runId, "failed", { errorSummary: "Failed to load Composio tools." });
-      return;
-    }
+      if (toolsBySlug.size === 0) {
+        await appendRunLog(runId, "Failed to load any Composio tools.");
+        await markRunCompleted(runId, "failed", { errorSummary: "Failed to load Composio tools." });
+        return;
+      }
 
-    await appendRunLog(runId, `Loaded Composio tools for: ${Array.from(toolsBySlug.keys()).join(", ")}`);
+      await appendRunLog(runId, `Loaded Composio tools for: ${Array.from(toolsBySlug.keys()).join(", ")}`);
+    }
 
     const previousResults: StepResult[] = [];
 
@@ -189,9 +205,11 @@ export async function executeWorkflow({
         continue;
       }
 
-      // Only pass tools for this step's toolkit to reduce noise for the LLM
-      const stepTools = (node.toolId && toolsBySlug.get(node.toolId)) || {};
-      if (node.toolId && Object.keys(stepTools).length === 0) {
+      // Use tool router tools (all tools in one session) or fallback per-toolkit tools
+      const stepTools = routerTools
+        ? routerTools
+        : (node.toolId && toolsBySlug.get(node.toolId)) || {};
+      if (!routerTools && node.toolId && Object.keys(stepTools).length === 0) {
         const msg = `No tools loaded for toolkit "${node.toolId}". Skipping step.`;
         await appendRunLog(runId, msg);
         await markRunStepStatus(runId, node.id, "failed", { error: msg });
