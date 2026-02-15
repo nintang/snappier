@@ -24,8 +24,10 @@ App URL: `http://localhost:3000`
 3. Upload a short Chrome recording and click **Analyze Video**.
 4. (Optional) Set `GEMINI_VIDEO_MODEL=gemini-3-pro-preview` or another video-capable model.
 
-This demo uses Gemini File API upload + analysis and asks for structured step output:
-`{ title, intent, ui_action, target, evidence }`.
+This demo uses Gemini File API upload + analysis and returns structured step output:
+`{ title, intent, ui_action, target, evidence, start_timestamp, end_timestamp, confidence, page_url }`.
+
+The same Gemini analyzer is also used by the main recording ingestion path (`POST /api/process/complete`), so uploaded recordings in the app are summarized from video directly (without requiring extension event traces).
 
 ## Load extension in Chrome
 1. Go to `chrome://extensions`
