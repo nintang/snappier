@@ -1,10 +1,7 @@
 import OpenAI from "openai";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { Transcript, TranscriptSegment } from "@/lib/process-store";
+import { storage } from "@/lib/storage-backend";
 
-const STORE_DIR = path.join(process.cwd(), ".process-store");
-const VIDEO_DIR = path.join(STORE_DIR, "videos");
 const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB Whisper limit
 
 export async function transcribeAudio(
@@ -13,10 +10,12 @@ export async function transcribeAudio(
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return null;
 
-  const filePath = path.join(VIDEO_DIR, path.basename(videoFileName));
+  const safeFileName = videoFileName.split("/").pop() || videoFileName;
   let fileBuffer: Buffer;
   try {
-    fileBuffer = await readFile(filePath);
+    const data = await storage.getBinary(`videos/${safeFileName}`);
+    if (!data) return null;
+    fileBuffer = data;
   } catch {
     return null;
   }
@@ -31,7 +30,7 @@ export async function transcribeAudio(
 
   const openai = new OpenAI({ apiKey });
 
-  const file = new File([fileBuffer], path.basename(videoFileName), {
+  const file = new File([fileBuffer], safeFileName, {
     type: videoFileName.endsWith(".webm") ? "video/webm" : "video/mp4",
   });
 
