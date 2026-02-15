@@ -170,7 +170,7 @@ export function VideoUnderstandingDemo() {
               {result.steps?.map((step, index) => (
                 <li key={`${step.title}-${index}`} className={styles.stepCard}>
                   <h3 className={styles.stepTitle}>
-                    {index + 1}. {step.title}
+                    {step.title}
                   </h3>
                   <p>
                     <strong>Intent:</strong> {step.intent || "N/A"}
