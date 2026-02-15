@@ -352,7 +352,7 @@ export function inferWorkflowName(payload: ProcessPayload, fallback = "Recorded 
     return `${source} workflow`;
   }
 
-  if (payload.note && payload.note !== "Browser recording completed from extension") {
+  if (payload.note && payload.note !== "Browser recording completed") {
     return cleanText(payload.note, fallback, 56);
   }
 

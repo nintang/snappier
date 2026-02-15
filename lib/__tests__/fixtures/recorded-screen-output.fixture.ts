@@ -13,7 +13,7 @@ export const RECORDED_SCREEN_OUTPUT_FIXTURE: ProcessPayload = {
   sourceTabId: 42,
   startedAt: "2026-02-15T10:00:00.000Z",
   completedAt: "2026-02-15T10:00:20.000Z",
-  note: "Browser recording completed from extension",
+  note: "Browser recording completed",
   video: null,
   activities: [
     {

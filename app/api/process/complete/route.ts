@@ -95,7 +95,7 @@ export async function POST(request: Request) {
   let uploadedVideo: ProcessVideo | null = null;
   let startedAt = "";
   let completedAt = "";
-  let note = "Browser recording completed from extension";
+  let note = "Browser recording completed";
   let sourceTabId: number | null = null;
   let rawActivities: unknown = null;
   let rawTrace: unknown = null;
