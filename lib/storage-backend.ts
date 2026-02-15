@@ -1,10 +1,3 @@
-import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-  DeleteObjectCommand,
-  ListObjectsV2Command,
-} from "@aws-sdk/client-s3";
 import { mkdir, readFile, readdir, writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 
@@ -22,12 +15,77 @@ export interface StorageBackend {
 // ---------------------------------------------------------------------------
 
 class R2StorageBackend implements StorageBackend {
-  private client: S3Client;
+  private client: {
+    send(command: unknown): Promise<unknown>;
+  } | null = null;
+  private commands:
+    | {
+        PutObjectCommand: new (input: Record<string, unknown>) => unknown;
+        GetObjectCommand: new (input: Record<string, unknown>) => unknown;
+        DeleteObjectCommand: new (input: Record<string, unknown>) => unknown;
+        ListObjectsV2Command: new (input: Record<string, unknown>) => unknown;
+      }
+    | null = null;
   private bucket: string;
 
   constructor() {
     this.bucket = process.env.R2_BUCKET_NAME!;
-    this.client = new S3Client({
+  }
+
+  private async getS3() {
+    if (this.client && this.commands) {
+      return {
+        client: this.client,
+        ...this.commands,
+      };
+    }
+
+    let sdk: Record<string, unknown>;
+    try {
+      sdk = await import("@aws-sdk/client-s3") as unknown as Record<string, unknown>;
+    } catch (cause) {
+      throw new Error(
+        "R2 storage is configured but @aws-sdk/client-s3 is unavailable. Install it with `npm install @aws-sdk/client-s3`.",
+        { cause },
+      );
+    }
+
+    const S3ClientCtor = sdk.S3Client as
+      | (new (config: {
+          region: string;
+          endpoint: string;
+          credentials: {
+            accessKeyId: string;
+            secretAccessKey: string;
+          };
+        }) => {
+          send(command: unknown): Promise<unknown>;
+        })
+      | undefined;
+    const PutObjectCommand = sdk.PutObjectCommand as
+      | (new (input: Record<string, unknown>) => unknown)
+      | undefined;
+    const GetObjectCommand = sdk.GetObjectCommand as
+      | (new (input: Record<string, unknown>) => unknown)
+      | undefined;
+    const DeleteObjectCommand = sdk.DeleteObjectCommand as
+      | (new (input: Record<string, unknown>) => unknown)
+      | undefined;
+    const ListObjectsV2Command = sdk.ListObjectsV2Command as
+      | (new (input: Record<string, unknown>) => unknown)
+      | undefined;
+
+    if (
+      !S3ClientCtor ||
+      !PutObjectCommand ||
+      !GetObjectCommand ||
+      !DeleteObjectCommand ||
+      !ListObjectsV2Command
+    ) {
+      throw new Error("Failed to load @aws-sdk/client-s3");
+    }
+
+    this.client = new S3ClientCtor({
       region: "auto",
       endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
       credentials: {
@@ -35,10 +93,22 @@ class R2StorageBackend implements StorageBackend {
         secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!,
       },
     });
+    this.commands = {
+      PutObjectCommand,
+      GetObjectCommand,
+      DeleteObjectCommand,
+      ListObjectsV2Command,
+    };
+
+    return {
+      client: this.client,
+      ...this.commands,
+    };
   }
 
   async putText(key: string, content: string): Promise<void> {
-    await this.client.send(
+    const { client, PutObjectCommand } = await this.getS3();
+    await client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -49,11 +119,16 @@ class R2StorageBackend implements StorageBackend {
   }
 
   async getText(key: string): Promise<string | null> {
+    const { client, GetObjectCommand } = await this.getS3();
     try {
-      const response = await this.client.send(
+      const response = (await client.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: key }),
-      );
-      return (await response.Body?.transformToString("utf-8")) ?? null;
+      )) as {
+        Body?: {
+          transformToString?(encoding: string): Promise<string>;
+        };
+      };
+      return (await response.Body?.transformToString?.("utf-8")) ?? null;
     } catch (err: unknown) {
       if (isNoSuchKey(err)) return null;
       return null;
@@ -61,7 +136,8 @@ class R2StorageBackend implements StorageBackend {
   }
 
   async putBinary(key: string, data: Uint8Array | Buffer): Promise<void> {
-    await this.client.send(
+    const { client, PutObjectCommand } = await this.getS3();
+    await client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -71,11 +147,16 @@ class R2StorageBackend implements StorageBackend {
   }
 
   async getBinary(key: string): Promise<Buffer | null> {
+    const { client, GetObjectCommand } = await this.getS3();
     try {
-      const response = await this.client.send(
+      const response = (await client.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: key }),
-      );
-      const bytes = await response.Body?.transformToByteArray();
+      )) as {
+        Body?: {
+          transformToByteArray?(): Promise<Uint8Array>;
+        };
+      };
+      const bytes = await response.Body?.transformToByteArray?.();
       return bytes ? Buffer.from(bytes) : null;
     } catch (err: unknown) {
       if (isNoSuchKey(err)) return null;
@@ -85,7 +166,8 @@ class R2StorageBackend implements StorageBackend {
 
   async delete(key: string): Promise<void> {
     try {
-      await this.client.send(
+      const { client, DeleteObjectCommand } = await this.getS3();
+      await client.send(
         new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
       );
     } catch {
@@ -94,17 +176,22 @@ class R2StorageBackend implements StorageBackend {
   }
 
   async list(prefix: string): Promise<string[]> {
+    const { client, ListObjectsV2Command } = await this.getS3();
     const keys: string[] = [];
     let continuationToken: string | undefined;
 
     do {
-      const response = await this.client.send(
+      const response = (await client.send(
         new ListObjectsV2Command({
           Bucket: this.bucket,
           Prefix: prefix,
           ContinuationToken: continuationToken,
         }),
-      );
+      )) as {
+        Contents?: Array<{ Key?: string }>;
+        IsTruncated?: boolean;
+        NextContinuationToken?: string;
+      };
 
       if (response.Contents) {
         for (const obj of response.Contents) {
@@ -147,17 +234,16 @@ function keyToFilePath(key: string): string {
   return path.join(BASE_DIR, key);
 }
 
-function filePathToKey(prefix: string, fileName: string): string {
-  if (prefix === "processes/") return `processes/${fileName}`;
-  if (prefix === "videos/") return `videos/${fileName}`;
-  if (prefix === "runs/") return `runs/${fileName}`;
-  return `${prefix}${fileName}`;
-}
-
 function prefixToDir(prefix: string): string {
-  if (prefix === "processes/") return BASE_DIR;
-  if (prefix === "videos/") return path.join(BASE_DIR, "videos");
-  if (prefix === "runs/") return path.join(BASE_DIR, "runs");
+  if (prefix.startsWith("processes/")) {
+    return path.join(BASE_DIR, prefix.slice("processes/".length));
+  }
+  if (prefix.startsWith("videos/")) {
+    return path.join(BASE_DIR, "videos", prefix.slice("videos/".length));
+  }
+  if (prefix.startsWith("runs/")) {
+    return path.join(BASE_DIR, "runs", prefix.slice("runs/".length));
+  }
   return path.join(BASE_DIR, prefix);
 }
 
@@ -204,7 +290,7 @@ class LocalStorageBackend implements StorageBackend {
       const entries = await readdir(dir, { withFileTypes: true });
       return entries
         .filter((entry) => entry.isFile())
-        .map((entry) => filePathToKey(prefix, entry.name));
+        .map((entry) => `${prefix}${entry.name}`);
     } catch {
       return [];
     }
@@ -237,6 +323,11 @@ function getStorage(): StorageBackend {
 
 export const storage: StorageBackend = new Proxy({} as StorageBackend, {
   get(_, prop: string) {
-    return (getStorage() as unknown as Record<string, unknown>)[prop];
+    const backend = getStorage() as unknown as Record<string, unknown>;
+    const value = backend[prop];
+    if (typeof value === "function") {
+      return value.bind(backend);
+    }
+    return value;
   },
 });

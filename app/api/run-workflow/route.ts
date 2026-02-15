@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 
 import { buildWorkflowSteps, inferSourceLabel, inferWorkflowName } from "@/lib/process-presenter";
 import { getProcessResult } from "@/lib/process-store";
@@ -12,6 +13,11 @@ type RunWorkflowRequest = {
 
 export async function POST(request: Request) {
   try {
+    const { userId } = await auth();
+    if (!userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = (await request.json()) as RunWorkflowRequest;
     const processId = typeof body.processId === "string" ? body.processId : "";
 
@@ -19,7 +25,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "processId is required" }, { status: 400 });
     }
 
-    const processData = await getProcessResult(processId);
+    const processData = await getProcessResult(processId, userId);
     if (!processData) {
       return NextResponse.json({ error: `Process "${processId}" not found` }, { status: 404 });
     }
@@ -62,7 +68,7 @@ export async function POST(request: Request) {
       runId: run.id,
       processId,
       workflow: generatedWorkflow,
-      entityId: processId,
+      entityId: userId,
     }).catch((error) => {
       console.error(`[run-workflow] background execution error for run ${run.id}:`, error);
     });

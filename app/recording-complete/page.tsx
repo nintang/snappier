@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { auth } from "@clerk/nextjs/server";
 import { getProcessResult } from "@/lib/process-store";
 import { RecordingComplete } from "@/components/recording-complete/RecordingComplete";
 
@@ -11,6 +12,7 @@ type Props = {
 };
 
 export default async function RecordingCompletePage({ searchParams }: Props) {
+  const { userId } = await auth();
   const { processId } = await searchParams;
   const emptyStateStyle = {
     minHeight: "100dvh",
@@ -28,7 +30,15 @@ export default async function RecordingCompletePage({ searchParams }: Props) {
     );
   }
 
-  const payload = await getProcessResult(processId);
+  if (!userId) {
+    return (
+      <main style={emptyStateStyle}>
+        <p>Please sign in.</p>
+      </main>
+    );
+  }
+
+  const payload = await getProcessResult(processId, userId);
 
   if (!payload) {
     return (

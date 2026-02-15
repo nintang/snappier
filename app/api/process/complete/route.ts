@@ -10,6 +10,7 @@ import {
 } from "@/lib/process-store";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 
 function parseJsonValue(input: string): unknown {
   try {
@@ -20,6 +21,11 @@ function parseJsonValue(input: string): unknown {
 }
 
 export async function POST(request: Request) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const formData = await request.formData();
   const videoFile = formData.get("video");
   const startedAt = String(formData.get("startedAt") || "");
@@ -79,12 +85,12 @@ export async function POST(request: Request) {
       timestamp: completedAt,
     }),
   };
-  await saveProcessResult(processId, savedPayload);
+  await saveProcessResult(processId, savedPayload, userId);
 
   const videoSaved = await saveProcessVideo(processId, {
     mimeType: videoFile.type || "video/webm",
     bytes: new Uint8Array(await videoFile.arrayBuffer()),
-  });
+  }, userId);
   if (!videoSaved) {
     return NextResponse.json({ error: "Failed to store video" }, { status: 500 });
   }

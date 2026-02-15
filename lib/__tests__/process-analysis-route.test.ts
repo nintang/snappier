@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocked = vi.hoisted(() => ({
+  auth: vi.fn(),
   triggerProcessAnalysis: vi.fn(),
 }));
+
+vi.mock("@clerk/nextjs/server", () => {
+  return {
+    auth: mocked.auth,
+  };
+});
 
 vi.mock("@/lib/process-analysis", () => {
   return {
@@ -26,7 +33,9 @@ const baseAnalysis = {
 
 describe("POST /api/process/:id/analysis", () => {
   beforeEach(() => {
+    mocked.auth.mockReset();
     mocked.triggerProcessAnalysis.mockReset();
+    mocked.auth.mockResolvedValue({ userId: "user_123" });
   });
 
   it("returns 404 when process is missing", async () => {
@@ -98,6 +107,6 @@ describe("POST /api/process/:id/analysis", () => {
     expect(mocked.triggerProcessAnalysis).toHaveBeenCalledWith("p-1", {
       force: true,
       prompt: undefined,
-    });
+    }, "user_123");
   });
 });

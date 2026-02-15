@@ -104,7 +104,7 @@ describe("findActiveTimestampId", () => {
 });
 
 describe("buildGeneratedWorkflowSteps", () => {
-  it("maps deterministic plan steps into display steps", () => {
+  it("maps dweeterministic plan steps into display steps", () => {
     const payload: ProcessPayload = {
       sourceTabId: 1,
       startedAt: "2026-02-14T00:00:00.000Z",

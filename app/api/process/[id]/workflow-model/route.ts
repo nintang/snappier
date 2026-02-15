@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 
 import { getGeneratedWorkflowDraft, saveGeneratedWorkflowDraft } from "@/lib/generated-workflow-store";
 import { getProcessResult } from "@/lib/process-store";
@@ -10,8 +11,13 @@ type Params = {
 };
 
 export async function GET(_: Request, context: Params) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const { id } = await context.params;
-  const payload = await getProcessResult(id);
+  const payload = await getProcessResult(id, userId);
 
   if (!payload) {
     return NextResponse.json({ error: "Process not found" }, { status: 404 });
@@ -26,8 +32,13 @@ export async function GET(_: Request, context: Params) {
 }
 
 export async function POST(_: Request, context: Params) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const { id } = await context.params;
-  const payload = await getProcessResult(id);
+  const payload = await getProcessResult(id, userId);
 
   if (!payload) {
     return NextResponse.json({ error: "Process not found" }, { status: 404 });
@@ -37,6 +48,7 @@ export async function POST(_: Request, context: Params) {
     const generatedWorkflow = await planGeneratedWorkflow({
       processId: id,
       payload,
+      entityId: userId,
     });
     await saveGeneratedWorkflowDraft(id, generatedWorkflow);
     return NextResponse.json(

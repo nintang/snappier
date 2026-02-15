@@ -16,7 +16,7 @@ type ExecuteWorkflowOptions = {
   runId: string;
   processId: string;
   workflow: GeneratedWorkflowModel;
-  /** Composio entity ID — currently the workflowId (processId). */
+  /** Composio entity ID — authenticated user ID. */
   entityId: string;
 };
 

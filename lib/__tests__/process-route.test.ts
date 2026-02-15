@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocked = vi.hoisted(() => ({
+  auth: vi.fn(),
   ensureProcessAnalysisRunning: vi.fn(),
   deleteProcessResult: vi.fn(),
   deleteGeneratedWorkflowDraft: vi.fn(),
 }));
+
+vi.mock("@clerk/nextjs/server", () => {
+  return {
+    auth: mocked.auth,
+  };
+});
 
 vi.mock("@/lib/process-analysis", () => {
   return {
@@ -28,9 +35,11 @@ import { DELETE, GET } from "@/app/api/process/[id]/route";
 
 describe("GET /api/process/:id", () => {
   beforeEach(() => {
+    mocked.auth.mockReset();
     mocked.ensureProcessAnalysisRunning.mockReset();
     mocked.deleteProcessResult.mockReset();
     mocked.deleteGeneratedWorkflowDraft.mockReset();
+    mocked.auth.mockResolvedValue({ userId: "user_123" });
   });
 
   it("returns 404 when process does not exist", async () => {
@@ -57,14 +66,16 @@ describe("GET /api/process/:id", () => {
     const body = (await response.json()) as { note: string; analysis: { status: string } };
     expect(body.note).toBe("ok");
     expect(body.analysis.status).toBe("processing");
-    expect(mocked.ensureProcessAnalysisRunning).toHaveBeenCalledWith("p-1");
+    expect(mocked.ensureProcessAnalysisRunning).toHaveBeenCalledWith("p-1", "user_123");
   });
 });
 
 describe("DELETE /api/process/:id", () => {
   beforeEach(() => {
+    mocked.auth.mockReset();
     mocked.deleteProcessResult.mockReset();
     mocked.deleteGeneratedWorkflowDraft.mockReset();
+    mocked.auth.mockResolvedValue({ userId: "user_123" });
   });
 
   it("returns 404 when delete target is missing", async () => {
@@ -86,5 +97,6 @@ describe("DELETE /api/process/:id", () => {
     const body = (await response.json()) as { ok: boolean };
     expect(body.ok).toBe(true);
     expect(mocked.deleteGeneratedWorkflowDraft).toHaveBeenCalledWith("p-2");
+    expect(mocked.deleteProcessResult).toHaveBeenCalledWith("p-2", "user_123");
   });
 });

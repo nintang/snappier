@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 
 import { triggerProcessAnalysis } from "@/lib/process-analysis";
 
@@ -12,6 +13,11 @@ type StartAnalysisRequest = {
 };
 
 export async function POST(request: Request, context: Params) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const { id } = await context.params;
 
   let body: StartAnalysisRequest = {};
@@ -24,7 +30,7 @@ export async function POST(request: Request, context: Params) {
   const result = await triggerProcessAnalysis(id, {
     force: Boolean(body.force),
     prompt: typeof body.prompt === "string" ? body.prompt : undefined,
-  });
+  }, userId);
 
   if (!result.process) {
     return NextResponse.json({ error: "Process not found" }, { status: 404 });
@@ -47,4 +53,3 @@ export async function POST(request: Request, context: Params) {
     analysis: result.process.analysis,
   });
 }
-

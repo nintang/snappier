@@ -17,6 +17,7 @@ import {
 } from "@/lib/process-presenter";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 
 type ProcessRequestBody = Partial<ProcessPayload> & {
   video?: {
@@ -53,16 +54,34 @@ function summarizeProcess(id: string, payload: ProcessPayload) {
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const limit = normalizeLimit(searchParams.get("limit"));
-  const records = await listProcessResults(limit);
+  try {
+    const { userId } = await auth();
+    if (!userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-  return NextResponse.json({
-    processes: records.map(({ id, payload }) => summarizeProcess(id, payload)),
-  });
+    const { searchParams } = new URL(request.url);
+    const limit = normalizeLimit(searchParams.get("limit"));
+    const records = await listProcessResults(limit, userId);
+
+    return NextResponse.json({
+      processes: records.map(({ id, payload }) => summarizeProcess(id, payload)),
+    });
+  } catch (error) {
+    console.error("GET /api/process failed:", error);
+    return NextResponse.json(
+      { error: "Internal server error", detail: String(error) },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(request: Request) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const body = (await request.json()) as ProcessRequestBody;
 
   if (!body.note || !body.startedAt || !body.completedAt) {
@@ -117,7 +136,7 @@ export async function POST(request: Request) {
       hasAiSteps: false,
       timestamp: body.completedAt,
     }),
-  });
+  }, userId);
 
   if (hasInlineVideo) {
     const videoPayload = body.video as NonNullable<ProcessRequestBody["video"]>;
@@ -126,7 +145,7 @@ export async function POST(request: Request) {
     const videoSaved = await saveProcessVideo(processId, {
       mimeType,
       bytes,
-    });
+    }, userId);
     if (!videoSaved) {
       return NextResponse.json({ error: "Failed to store video" }, { status: 500 });
     }

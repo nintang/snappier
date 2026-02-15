@@ -28,9 +28,11 @@ type DefaultInference = {
 
 type PlanGeneratedWorkflowOptions = {
   processId: string;
+  entityId?: string;
   payload: ProcessPayload;
   fetchTools?: (args: {
     processId: string;
+    entityId?: string;
     payload: ProcessPayload;
     toolkitSlugs: string[];
     searchQuery: string;
@@ -402,6 +404,7 @@ const intentSummarySchema = z.object({
 
 async function fetchComposioTools(args: {
   processId: string;
+  entityId?: string;
   payload: ProcessPayload;
   toolkitSlugs: string[];
   searchQuery: string;
@@ -436,7 +439,7 @@ async function fetchComposioTools(args: {
     typeof get === "function"
       ? (query: object) =>
           (get as (userId: string, filters: object) => Promise<unknown>)(
-            args.processId,
+            args.entityId ?? args.processId,
             query
           )
       : null;
@@ -823,6 +826,7 @@ function buildLoopAwareGraph(args: {
 
 export async function planGeneratedWorkflow({
   processId,
+  entityId,
   payload,
   fetchTools = fetchComposioTools,
   now = new Date(),
@@ -942,6 +946,7 @@ ${JSON.stringify(summarySteps, null, 2)}`,
   try {
     allTools = await fetchTools({
       processId,
+      entityId,
       payload,
       toolkitSlugs,
       searchQuery,

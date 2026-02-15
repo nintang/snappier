@@ -12,6 +12,10 @@ import { analyzeVideoWithGemini, mapVideoStepsToAiWorkflowSteps } from "@/lib/vi
 
 const runningAnalysisJobs = new Map<string, Promise<void>>();
 
+function getAnalysisJobKey(processId: string, ownerId?: string) {
+  return `${ownerId ?? "global"}:${processId}`;
+}
+
 type TriggerReason =
   | "started"
   | "already_running"
@@ -34,10 +38,11 @@ function analysisStatusFromStage(stage: "uploading" | "processing" | "generating
 async function runProcessAnalysisJob(
   processId: string,
   attempt: number,
-  prompt?: string
+  prompt?: string,
+  ownerId?: string
 ) {
   try {
-    const payload = await getProcessResult(processId);
+    const payload = await getProcessResult(processId, ownerId);
     if (!payload) return;
     if (!payload.video) {
       await patchProcessAnalysis(processId, {
@@ -46,18 +51,18 @@ async function runProcessAnalysisJob(
         message: "No video available for Gemini analysis.",
         error: null,
         attempt,
-      });
+      }, ownerId);
       return;
     }
 
-    const video = await getProcessVideoData(processId);
+    const video = await getProcessVideoData(processId, ownerId);
     if (!video) {
       await patchProcessAnalysis(processId, {
         status: "failed",
         message: "Video file could not be loaded for Gemini analysis.",
         error: "Missing recording bytes.",
         attempt,
-      });
+      }, ownerId);
       return;
     }
 
@@ -76,7 +81,7 @@ async function runProcessAnalysisJob(
           message: progress.message,
           error: null,
           attempt,
-        });
+        }, ownerId);
       },
     });
 
@@ -94,7 +99,7 @@ async function runProcessAnalysisJob(
         model: analysis.model,
         attempt,
       },
-    });
+    }, ownerId);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Gemini analysis failed.";
@@ -103,19 +108,21 @@ async function runProcessAnalysisJob(
       message: "Gemini analysis failed. Retry to try again.",
       error: message,
       attempt,
-    });
+    }, ownerId);
   }
 }
 
 export async function triggerProcessAnalysis(
   processId: string,
-  options?: { force?: boolean; prompt?: string; resumeRunning?: boolean }
+  options?: { force?: boolean; prompt?: string; resumeRunning?: boolean },
+  ownerId?: string
 ): Promise<TriggerProcessAnalysisResult> {
   const force = Boolean(options?.force);
   const resumeRunning = Boolean(options?.resumeRunning);
+  const jobKey = getAnalysisJobKey(processId, ownerId);
 
-  if (runningAnalysisJobs.has(processId)) {
-    const process = await getProcessResult(processId);
+  if (runningAnalysisJobs.has(jobKey)) {
+    const process = await getProcessResult(processId, ownerId);
     return {
       started: false,
       process,
@@ -189,7 +196,7 @@ export async function triggerProcessAnalysis(
         attempt: nextAttempt,
       },
     };
-  });
+  }, ownerId);
 
   if (!updated) {
     return {
@@ -207,11 +214,11 @@ export async function triggerProcessAnalysis(
     };
   }
 
-  const job = runProcessAnalysisJob(processId, attempt, options?.prompt)
+  const job = runProcessAnalysisJob(processId, attempt, options?.prompt, ownerId)
     .finally(() => {
-      runningAnalysisJobs.delete(processId);
+      runningAnalysisJobs.delete(jobKey);
     });
-  runningAnalysisJobs.set(processId, job);
+  runningAnalysisJobs.set(jobKey, job);
 
   return {
     started: true,
@@ -220,12 +227,13 @@ export async function triggerProcessAnalysis(
   };
 }
 
-export async function ensureProcessAnalysisRunning(processId: string) {
-  const process = await getProcessResult(processId);
+export async function ensureProcessAnalysisRunning(processId: string, ownerId?: string) {
+  const jobKey = getAnalysisJobKey(processId, ownerId);
+  const process = await getProcessResult(processId, ownerId);
   if (!process) return null;
   if (!isRunningAnalysisStatus(process.analysis.status)) return process;
-  if (runningAnalysisJobs.has(processId)) return process;
+  if (runningAnalysisJobs.has(jobKey)) return process;
 
-  const resumed = await triggerProcessAnalysis(processId, { resumeRunning: true });
+  const resumed = await triggerProcessAnalysis(processId, { resumeRunning: true }, ownerId);
   return resumed.process;
 }

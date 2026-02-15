@@ -500,6 +500,6 @@ export function detectToolsFromProcess(
   return hostTools;
 }
 
-export function getConnectionStorageKey(workflowId: string) {
-  return `snappier.connections.${workflowId}`;
+export function getConnectionStorageKey(userId: string) {
+  return `snappier.connections.user.${userId}`;
 }

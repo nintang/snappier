@@ -142,12 +142,30 @@ const ANALYSIS_STATUSES: ProcessAnalysisStatus[] = [
 
 const processLocks = new Map<string, Promise<unknown>>();
 
-function getProcessKey(id: string): string {
-  return `processes/${id}.json`;
+function normalizeOwnerScope(ownerId?: string | null): string | null {
+  if (typeof ownerId !== "string") return null;
+  const trimmed = ownerId.trim();
+  if (!trimmed) return null;
+  const safe = trimmed.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 160);
+  return safe || null;
 }
 
-function getVideoKey(fileName: string): string {
-  return `videos/${fileName}`;
+function getProcessPrefix(ownerId?: string | null): string {
+  const ownerScope = normalizeOwnerScope(ownerId);
+  return ownerScope ? `processes/${ownerScope}/` : "processes/";
+}
+
+function getProcessKey(id: string, ownerId?: string | null): string {
+  return `${getProcessPrefix(ownerId)}${id}.json`;
+}
+
+function getVideoPrefix(ownerId?: string | null): string {
+  const ownerScope = normalizeOwnerScope(ownerId);
+  return ownerScope ? `videos/${ownerScope}/` : "videos/";
+}
+
+function getVideoKey(fileName: string, ownerId?: string | null): string {
+  return `${getVideoPrefix(ownerId)}${fileName}`;
 }
 
 function extensionFromMimeType(mimeType: string) {
@@ -162,11 +180,15 @@ function getVideoFileName(id: string, mimeType: string) {
   return `${id}.${extension}`;
 }
 
-async function writeProcessVideoFile(id: string, video: ProcessVideoInput): Promise<ProcessVideo> {
+async function writeProcessVideoFile(
+  id: string,
+  video: ProcessVideoInput,
+  ownerId?: string | null
+): Promise<ProcessVideo> {
   const mimeType = normalizeText(video.mimeType, "video/webm", 120);
   const bytes = Buffer.from(video.bytes);
   const fileName = getVideoFileName(id, mimeType);
-  await storage.putBinary(getVideoKey(fileName), bytes);
+  await storage.putBinary(getVideoKey(fileName, ownerId), bytes);
   return {
     mimeType,
     fileName,
@@ -174,13 +196,13 @@ async function writeProcessVideoFile(id: string, video: ProcessVideoInput): Prom
   };
 }
 
-async function deleteVideoFile(fileName: string) {
+async function deleteVideoFile(fileName: string, ownerId?: string | null) {
   const safeFileName = fileName.split("/").pop() || "";
   if (!safeFileName) return;
-  await storage.delete(getVideoKey(safeFileName));
+  await storage.delete(getVideoKey(safeFileName, ownerId));
 }
 
-export async function saveProcessResult(id: string, payload: ProcessPayload) {
+export async function saveProcessResult(id: string, payload: ProcessPayload, ownerId?: string | null) {
   const hasAiSteps = Boolean(payload.aiSteps && payload.aiSteps.length > 0);
   const persistedPayload: PersistedProcessPayload = {
     ...payload,
@@ -191,22 +213,24 @@ export async function saveProcessResult(id: string, payload: ProcessPayload) {
       fallbackTimestamp: payload.completedAt,
     }),
   };
-  await storage.putText(getProcessKey(id), JSON.stringify(persistedPayload));
+  await storage.putText(getProcessKey(id, ownerId), JSON.stringify(persistedPayload));
 }
 
 export async function updateProcessResult(
   id: string,
-  updater: (current: ProcessPayload) => ProcessPayload | Promise<ProcessPayload>
+  updater: (current: ProcessPayload) => ProcessPayload | Promise<ProcessPayload>,
+  ownerId?: string | null
 ) {
-  const previous = processLocks.get(id) ?? Promise.resolve();
+  const lockKey = `${normalizeOwnerScope(ownerId) ?? "global"}:${id}`;
+  const previous = processLocks.get(lockKey) ?? Promise.resolve();
   const current = previous.then(async () => {
-    const record = await getProcessResult(id);
+    const record = await getProcessResult(id, ownerId);
     if (!record) return null;
     const next = await updater(record);
-    await saveProcessResult(id, next);
+    await saveProcessResult(id, next, ownerId);
     return next;
   });
-  processLocks.set(id, current.catch(() => {}));
+  processLocks.set(lockKey, current.catch(() => {}));
   return current;
 }
 
@@ -254,7 +278,11 @@ function mergeProcessAnalysisState(
   });
 }
 
-export async function patchProcessAnalysis(id: string, patch: ProcessAnalysisPatch) {
+export async function patchProcessAnalysis(
+  id: string,
+  patch: ProcessAnalysisPatch,
+  ownerId?: string | null
+) {
   return updateProcessResult(id, (current) => {
     const hasAiSteps = Boolean(current.aiSteps && current.aiSteps.length > 0);
     return {
@@ -264,28 +292,40 @@ export async function patchProcessAnalysis(id: string, patch: ProcessAnalysisPat
         hasAiSteps,
       }),
     };
-  });
+  }, ownerId);
 }
 
-export async function patchProcessAiSteps(id: string, aiSteps: AiWorkflowStep[]) {
-  try {
-    const content = await storage.getText(getProcessKey(id));
-    if (!content) return;
-    const parsed = JSON.parse(content) as Record<string, unknown>;
-    parsed.aiSteps = aiSteps;
-    await storage.putText(getProcessKey(id), JSON.stringify(parsed));
-  } catch {
-    // best effort — process may have been deleted
-  }
+export async function patchProcessAiSteps(
+  id: string,
+  aiSteps: AiWorkflowStep[],
+  options?: { analysis?: ProcessAnalysisPatch },
+  ownerId?: string | null
+) {
+  return updateProcessResult(id, (current) => {
+    const next: ProcessPayload = {
+      ...current,
+      aiSteps,
+    };
+
+    if (!options?.analysis) return next;
+
+    return {
+      ...next,
+      analysis: mergeProcessAnalysisState(current.analysis, options.analysis, {
+        hasVideo: Boolean(current.video),
+        hasAiSteps: aiSteps.length > 0,
+      }),
+    };
+  }, ownerId);
 }
 
-export async function patchProcessTranscript(id: string, transcript: Transcript) {
+export async function patchProcessTranscript(id: string, transcript: Transcript, ownerId?: string | null) {
   try {
-    const content = await storage.getText(getProcessKey(id));
+    const content = await storage.getText(getProcessKey(id, ownerId));
     if (!content) return;
     const parsed = JSON.parse(content) as Record<string, unknown>;
     parsed.transcript = transcript;
-    await storage.putText(getProcessKey(id), JSON.stringify(parsed));
+    await storage.putText(getProcessKey(id, ownerId), JSON.stringify(parsed));
   } catch {
     // best effort — process may have been deleted
   }
@@ -1413,9 +1453,9 @@ function normalizeVideoRef(video: unknown): ProcessVideo | null {
   return { mimeType, fileName: (fileName.split("/").pop() || fileName), sizeBytes };
 }
 
-export async function getProcessResult(id: string) {
+export async function getProcessResult(id: string, ownerId?: string | null) {
   try {
-    const content = await storage.getText(getProcessKey(id));
+    const content = await storage.getText(getProcessKey(id, ownerId));
     if (!content) return null;
     const parsed = JSON.parse(content) as Partial<ProcessPayload>;
 
@@ -1444,7 +1484,7 @@ export async function getProcessResult(id: string) {
       if (mimeType && legacyBase64) {
         const bytes = Buffer.from(legacyBase64, "base64");
         if (bytes.byteLength > 0) {
-          video = await writeProcessVideoFile(id, { mimeType, bytes });
+          video = await writeProcessVideoFile(id, { mimeType, bytes }, ownerId);
           migratedLegacyVideo = true;
         }
       }
@@ -1495,7 +1535,7 @@ export async function getProcessResult(id: string) {
     const rawAnalysis = isRecord(parsedRecord.analysis) ? parsedRecord.analysis : null;
     const migratedAnalysis = !rawAnalysis || JSON.stringify(rawAnalysis) !== JSON.stringify(analysis);
     if (migratedLegacyVideo || migratedLegacyTrace || migratedAnalysis) {
-      await saveProcessResult(id, normalizedPayload);
+      await saveProcessResult(id, normalizedPayload, ownerId);
     }
     return normalizedPayload;
   } catch {
@@ -1503,18 +1543,19 @@ export async function getProcessResult(id: string) {
   }
 }
 
-export async function listProcessResults(limit = 50) {
+export async function listProcessResults(limit = 50, ownerId?: string | null) {
   const normalizedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50;
 
-  const keys = await storage.list("processes/");
+  const prefix = getProcessPrefix(ownerId);
+  const keys = await storage.list(prefix);
   const ids = keys
     .filter((key) => key.endsWith(".json"))
-    .map((key) => key.slice("processes/".length, -".json".length))
+    .map((key) => key.slice(prefix.length, -".json".length))
     .filter(Boolean);
 
   const records = await Promise.all(
     ids.map(async (id: string) => {
-      const payload = await getProcessResult(id);
+      const payload = await getProcessResult(id, ownerId);
       if (!payload) return null;
       return { id, payload };
     })
@@ -1526,58 +1567,58 @@ export async function listProcessResults(limit = 50) {
     .slice(0, normalizedLimit);
 }
 
-export async function saveProcessVideo(id: string, video: ProcessVideoInput | null) {
-  const current = await getProcessResult(id);
+export async function saveProcessVideo(id: string, video: ProcessVideoInput | null, ownerId?: string | null) {
+  const current = await getProcessResult(id, ownerId);
   if (!current) return false;
   if (!video) {
     if (current.video?.fileName) {
-      await deleteVideoFile(current.video.fileName);
+      await deleteVideoFile(current.video.fileName, ownerId);
     }
     const nextAnalysis = normalizeProcessAnalysisState(current.analysis, {
       hasVideo: false,
       hasAiSteps: Boolean(current.aiSteps?.length),
       fallbackTimestamp: nowIsoTimestamp(),
     });
-    await saveProcessResult(id, { ...current, video: null, analysis: nextAnalysis });
+    await saveProcessResult(id, { ...current, video: null, analysis: nextAnalysis }, ownerId);
     return true;
   }
   const nextVideo = await writeProcessVideoFile(id, {
     mimeType: video.mimeType,
     bytes: video.bytes,
-  });
+  }, ownerId);
   if (current.video?.fileName && current.video.fileName !== nextVideo.fileName) {
-    await deleteVideoFile(current.video.fileName);
+    await deleteVideoFile(current.video.fileName, ownerId);
   }
   const nextAnalysis = normalizeProcessAnalysisState(current.analysis, {
     hasVideo: true,
     hasAiSteps: Boolean(current.aiSteps?.length),
     fallbackTimestamp: nowIsoTimestamp(),
   });
-  await saveProcessResult(id, { ...current, video: nextVideo, analysis: nextAnalysis });
+  await saveProcessResult(id, { ...current, video: nextVideo, analysis: nextAnalysis }, ownerId);
   return true;
 }
 
-export async function deleteProcessResult(id: string) {
-  const existing = await getProcessResult(id);
+export async function deleteProcessResult(id: string, ownerId?: string | null) {
+  const existing = await getProcessResult(id, ownerId);
   if (!existing) return false;
 
   if (existing.video?.fileName) {
-    await deleteVideoFile(existing.video.fileName);
+    await deleteVideoFile(existing.video.fileName, ownerId);
   }
 
   try {
-    await storage.delete(getProcessKey(id));
+    await storage.delete(getProcessKey(id, ownerId));
     return true;
   } catch {
     return false;
   }
 }
 
-export async function getProcessVideoData(id: string) {
-  const payload = await getProcessResult(id);
+export async function getProcessVideoData(id: string, ownerId?: string | null) {
+  const payload = await getProcessResult(id, ownerId);
   if (!payload?.video) return null;
   try {
-    const bytes = await storage.getBinary(getVideoKey(payload.video.fileName));
+    const bytes = await storage.getBinary(getVideoKey(payload.video.fileName, ownerId));
     if (!bytes) return null;
     return {
       mimeType: payload.video.mimeType || "video/webm",
