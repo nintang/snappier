@@ -1,66 +1,88 @@
 "use client";
 
-import { X, FileOutput, ToggleRight } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
 import type { StepData } from "./WorkflowStudio";
+import type { GeneratedWorkflowModel } from "@/lib/workflow-model";
+import type { AiWorkflowStep, ProcessAnalysisState } from "@/lib/process-types";
+import { ChatPanel } from "./ChatPanel";
 import styles from "./VariableDrawer.module.css";
 
 type VariableDrawerProps = {
   activeStep?: StepData;
+  workflowTitle: string;
+  summarySteps: StepData[];
+  generatedWorkflow: GeneratedWorkflowModel | null;
+  aiSteps: AiWorkflowStep[] | null;
+  analysis: ProcessAnalysisState | null;
+  note: string;
+  panelMode: "summary" | "generated";
 };
 
-const MOCK_VARIABLES = [
-  { name: "invoice_total", type: "number", example: "$1,240.00" },
-  { name: "vendor_status", type: "string", example: "Active" },
-  { name: "invoice_data", type: "object", example: "{...}" },
-];
+const MIN_WIDTH = 240;
+const MAX_WIDTH = 600;
+const DEFAULT_WIDTH = 300;
 
-export function VariableDrawer({ activeStep }: VariableDrawerProps) {
+export function VariableDrawer({
+  workflowTitle,
+  summarySteps,
+  generatedWorkflow,
+  aiSteps,
+  analysis,
+  note,
+  panelMode,
+}: VariableDrawerProps) {
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  const [isDragging, setIsDragging] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      setIsDragging(true);
+
+      const startX = e.clientX;
+      const startWidth = width;
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const delta = startX - moveEvent.clientX;
+        const newWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + delta));
+        setWidth(newWidth);
+      };
+
+      const handleMouseUp = () => {
+        setIsDragging(false);
+        document.removeEventListener("mousemove", handleMouseMove);
+        document.removeEventListener("mouseup", handleMouseUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      document.addEventListener("mousemove", handleMouseMove);
+      document.addEventListener("mouseup", handleMouseUp);
+    },
+    [width]
+  );
+
   return (
-    <div className={styles.drawer}>
-      <div className={styles.header}>
-        <span className={styles.title}>Variable Mapping</span>
-        <button className={styles.closeBtn}>
-          <X size={16} />
-        </button>
+    <div ref={drawerRef} className={styles.drawer} style={{ width }}>
+      <div
+        className={`${styles.resizeHandle} ${isDragging ? styles.resizeHandleActive : ""}`}
+        onMouseDown={handleMouseDown}
+      />
+
+      <div className={styles.drawerContent}>
+        <ChatPanel
+          workflowTitle={workflowTitle}
+          summarySteps={summarySteps}
+          generatedWorkflow={generatedWorkflow}
+          aiSteps={aiSteps}
+          analysis={analysis}
+          note={note}
+          panelMode={panelMode}
+        />
       </div>
-
-      <div className={styles.divider} />
-
-      {activeStep && (
-        <>
-          <div className={styles.stepLabel}>
-            <FileOutput size={14} color="var(--color-primary)" />
-            <span>
-              Step {activeStep.id.replace("s", "")} · {activeStep.kind}
-            </span>
-          </div>
-
-          <span className={styles.sectionLabel}>OUTPUT VARIABLES</span>
-
-          {MOCK_VARIABLES.map((v) => (
-            <div key={v.name} className={styles.variable}>
-              <span className={styles.varName}>{v.name}</span>
-              <span className={styles.varType}>{v.type}</span>
-              <span className={styles.varExample}>{v.example}</span>
-            </div>
-          ))}
-
-          <div className={styles.divider} />
-
-          <span className={styles.sectionLabel}>I/O MAPPING</span>
-
-          <div className={styles.ioRow}>
-            <span className={styles.ioFrom}>invoice_total</span>
-            <span className={styles.ioArrow}>→</span>
-            <span className={styles.ioTo}>Sheet.Column_D</span>
-          </div>
-
-          <div className={styles.toggleRow}>
-            <span className={styles.toggleLabel}>Auto-map outputs to inputs</span>
-            <ToggleRight size={20} color="var(--color-success-light)" />
-          </div>
-        </>
-      )}
     </div>
   );
 }

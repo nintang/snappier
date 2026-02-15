@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@ai-sdk/gateway": "^3.0.46",
+    "@ai-sdk/react": "^3.0.88",
     "@aws-sdk/client-s3": "^3.990.0",
     "@aws-sdk/s3-request-presigner": "^3.990.0",
     "@clerk/nextjs": "^6.37.4",
@@ -28,6 +29,7 @@
     "openai": "^6.22.0",
     "react": "^19.0.4",
     "react-dom": "^19.0.4",
+    "react-markdown": "^10.1.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {

@@ -1,0 +1,237 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  font-family: var(--font-body);
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.emptyWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 32px 4px;
+}
+
+.empty {
+  color: var(--color-stone-400);
+  font-size: 12px;
+  text-align: center;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.pill {
+  font-size: 11px;
+  font-family: var(--font-body);
+  color: var(--color-stone-600);
+  background: var(--color-stone-100);
+  border: 1px solid var(--color-stone-200);
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.pill:hover {
+  background: var(--color-stone-200);
+  color: var(--color-stone-800);
+  border-color: var(--color-stone-300);
+}
+
+.userMsg,
+.assistantMsg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.userMsg {
+  align-items: flex-end;
+}
+
+.role {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-stone-400);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.content {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-stone-800);
+  word-break: break-word;
+}
+
+.userMsg .content {
+  background: var(--color-primary);
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 12px 12px 2px 12px;
+  max-width: 90%;
+}
+
+.assistantMsg .content {
+  background: var(--color-stone-100);
+  padding: 8px 12px;
+  border-radius: 12px 12px 12px 2px;
+  max-width: 90%;
+}
+
+/* Markdown rendering inside assistant messages */
+.assistantMsg .content p {
+  margin: 0 0 8px;
+}
+
+.assistantMsg .content p:last-child {
+  margin-bottom: 0;
+}
+
+.assistantMsg .content ul,
+.assistantMsg .content ol {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.assistantMsg .content li {
+  margin-bottom: 2px;
+}
+
+.assistantMsg .content code {
+  font-size: 12px;
+  background: var(--color-stone-200);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.assistantMsg .content pre {
+  margin: 6px 0;
+  padding: 8px;
+  background: var(--color-stone-200);
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 12px;
+}
+
+.assistantMsg .content pre code {
+  background: none;
+  padding: 0;
+}
+
+.assistantMsg .content h1,
+.assistantMsg .content h2,
+.assistantMsg .content h3 {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 8px 0 4px;
+}
+
+.assistantMsg .content strong {
+  font-weight: 600;
+}
+
+.assistantMsg .content a {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.thinking {
+  color: var(--color-stone-400);
+  font-style: italic;
+}
+
+.error {
+  font-size: 12px;
+  color: var(--color-error, #ef4444);
+  padding: 6px 8px;
+  background: #fef2f2;
+  border-radius: var(--radius-sm);
+}
+
+.clearBtn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-family: var(--font-body);
+  color: var(--color-stone-400);
+  cursor: pointer;
+  padding: 4px 0;
+  align-self: flex-start;
+}
+
+.clearBtn:hover {
+  color: var(--color-stone-600);
+}
+
+.inputRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--color-stone-200);
+  padding-top: 12px;
+  margin-top: 8px;
+}
+
+.input {
+  flex: 1;
+  font-size: 13px;
+  font-family: var(--font-body);
+  padding: 8px 10px;
+  border: 1px solid var(--color-stone-200);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-white);
+  color: var(--color-stone-900);
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--color-primary);
+}
+
+.input:disabled {
+  opacity: 0.6;
+}
+
+.sendBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: #fff;
+  flex-shrink: 0;
+  cursor: pointer;
+  font-size: 11px;
+  font-family: var(--font-body);
+}
+
+.sendBtn:hover {
+  opacity: 0.9;
+}
+
+.sendBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

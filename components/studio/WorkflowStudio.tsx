@@ -33,6 +33,7 @@ const WorkflowGraph = dynamic(() => import("./WorkflowGraph").then((m) => m.Work
 
 export type StepData = WorkflowStep & {
   toolId?: string | null;
+  toolLogo?: string | null;
   nodeType?: string;
 };
 
@@ -92,7 +93,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [processData, setProcessData] = useState<ProcessPayload | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [runStatusText, setRunStatusText] = useState("");
+  const setRunStatusText = () => {};
   const [runPending, setRunPending] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [activeRunDetail, setActiveRunDetail] = useState<RunDetailResponse | null>(null);
@@ -614,10 +615,10 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           hasMissingConnections
             ? "Connect tools to run"
             : runPending
-              ? "Starting..."
+              ? "Saving..."
               : isRunInFlight
-                ? "Running..."
-                : "Run Workflow"
+                ? "Saving..."
+                : "Save as Workflow"
         }
         hasDraft={draft.hasDraft}
         onResetDraft={draft.resetDraft}
@@ -634,7 +635,6 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           </button>
         </div>
       )}
-      {runStatusText && <div className={styles.runStatus}>{runStatusText}</div>}
       {hasMissingConnections && (
         <div className={styles.connectionCta}>
           <span className={styles.connectionCtaText}>
@@ -696,7 +696,16 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
             </div>
           )}
         </div>
-        <VariableDrawer activeStep={activeSteps.find((step) => step.id === activeStep)} />
+        <VariableDrawer
+          activeStep={activeSteps.find((step) => step.id === activeStep)}
+          workflowTitle={title}
+          summarySteps={summarySteps}
+          generatedWorkflow={generatedWorkflow}
+          aiSteps={processData.aiSteps}
+          analysis={analysis}
+          note={processData.note}
+          panelMode={panelMode}
+        />
       </div>
     </div>
   );

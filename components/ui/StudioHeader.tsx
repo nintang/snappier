@@ -21,15 +21,13 @@ type StudioHeaderProps = {
 export function StudioHeader({
   title,
   onTitleChange,
-  connectionStatus = "partial",
-  connectionCount = { connected: 2, total: 3 },
   onBack,
   onExport,
   hasDraft = false,
   onResetDraft,
   onRunWorkflow,
   runDisabled = false,
-  runLabel = "Run Workflow",
+  runLabel = "Save as Workflow",
 }: StudioHeaderProps) {
   const router = useRouter();
 
