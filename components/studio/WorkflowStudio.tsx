@@ -8,7 +8,11 @@ import { RecordingPanel } from "./RecordingPanel";
 import { StepsPanel } from "./StepsPanel";
 import { VariableDrawer } from "./VariableDrawer";
 import dynamic from "next/dynamic";
-import type { ProcessPayload } from "@/lib/process-store";
+import {
+  isRunningAnalysisStatus,
+  type ProcessAnalysisState,
+  type ProcessPayload,
+} from "@/lib/process-types";
 import type { GeneratedWorkflowModel, WorkflowViewModel } from "@/lib/workflow-model";
 import {
   buildRecordingTimestamps,
@@ -26,14 +30,8 @@ const WorkflowGraph = dynamic(() => import("./WorkflowGraph").then((m) => m.Work
   loading: () => <div className={styles.graphLoading}>Loading graph...</div>,
 });
 
-export type StepData = {
-  id: WorkflowStep["id"];
-  kind: WorkflowStep["kind"];
-  description: WorkflowStep["description"];
+export type StepData = WorkflowStep & {
   toolId?: string | null;
-  enabled: WorkflowStep["enabled"];
-  startMs: WorkflowStep["startMs"];
-  endMs: WorkflowStep["endMs"];
 };
 
 type WorkflowStudioProps = {
@@ -100,8 +98,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const [generatedError, setGeneratedError] = useState<string | null>(null);
   const [generatePending, setGeneratePending] = useState(false);
   const [generatedActiveStepId, setGeneratedActiveStepId] = useState("");
-
-  const [aiStepsLoading, setAiStepsLoading] = useState(false);
+  const [analysisActionPending, setAnalysisActionPending] = useState(false);
 
   useEffect(() => {
     const mode = searchParams.get("mode");
@@ -139,9 +136,6 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           if (signal.aborted) return;
           setProcessData(payload);
           setLoadState("ready");
-          if (!payload.aiSteps || payload.aiSteps.length === 0) {
-            setAiStepsLoading(true);
-          }
         })
         .catch((error) => {
           if (signal.aborted) return;
@@ -181,18 +175,12 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   }, [workflowId]);
 
   useEffect(() => {
-    if (!aiStepsLoading) return;
+    const status = processData?.analysis.status;
+    if (!status) return;
+    if (!isRunningAnalysisStatus(status)) return;
     let canceled = false;
-    let attempts = 0;
-    const maxAttempts = 15;
 
     const poll = setInterval(async () => {
-      attempts += 1;
-      if (attempts > maxAttempts) {
-        setAiStepsLoading(false);
-        clearInterval(poll);
-        return;
-      }
       try {
         const response = await fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
           cache: "no-store",
@@ -200,11 +188,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         if (!response.ok || canceled) return;
         const payload = (await response.json()) as ProcessPayload;
         if (canceled) return;
-        if (payload.aiSteps && payload.aiSteps.length > 0) {
-          setProcessData(payload);
-          setAiStepsLoading(false);
-          clearInterval(poll);
-        }
+        setProcessData(payload);
       } catch {
         // keep polling
       }
@@ -214,7 +198,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       canceled = true;
       clearInterval(poll);
     };
-  }, [aiStepsLoading, workflowId]);
+  }, [processData?.analysis.status, workflowId]);
 
   const serverSteps = useMemo<StepData[]>(() => {
     if (!processData) return [];
@@ -237,6 +221,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       enabled: true,
       startMs: index * 1000,
       endMs: index * 1000 + 1000,
+      source: "generated",
     }));
   }, [generatedWorkflow]);
   const generatedEdges = useMemo(() => {
@@ -261,6 +246,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
 
   const activeSteps = panelMode === "summary" ? summarySteps : generatedSteps;
   const activeStep = panelMode === "summary" ? activeStepId : generatedActiveStepId;
+  const analysis: ProcessAnalysisState | null = processData?.analysis ?? null;
 
   const [tools, setTools] = useState<DetectedTool[]>([]);
 
@@ -400,6 +386,46 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       if (timer) clearInterval(timer);
     };
   }, [activeRunId, openedSessionUrl]);
+
+  const handleStartAnalysis = async (force = false) => {
+    if (analysisActionPending) return;
+    setAnalysisActionPending(true);
+
+    try {
+      const response = await fetch(`/api/process/${encodeURIComponent(workflowId)}/analysis`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(force ? { force: true } : {}),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | { error?: string; analysis?: ProcessAnalysisState }
+        | null;
+
+      if (!response.ok) {
+        throw new Error(body?.error || `Failed to start analysis (${response.status})`);
+      }
+
+      const processResponse = await fetch(`/api/process/${encodeURIComponent(workflowId)}`, {
+        cache: "no-store",
+      });
+      if (processResponse.ok) {
+        const payload = (await processResponse.json()) as ProcessPayload;
+        setProcessData(payload);
+      } else if (body?.analysis && processData) {
+        setProcessData({
+          ...processData,
+          analysis: body.analysis,
+        });
+      }
+      setRunStatusText("Gemini analysis started.");
+    } catch (error) {
+      setRunStatusText(
+        error instanceof Error ? error.message : "Unable to start Gemini analysis."
+      );
+    } finally {
+      setAnalysisActionPending(false);
+    }
+  };
 
   const handleRunWorkflow = async () => {
     if (runPending || isRunInFlight || hasMissingConnections || summarySteps.length === 0) return;
@@ -585,8 +611,11 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
             steps={summarySteps}
             activeStep={activeStep}
             onSelectStep={draft.setActiveStepId}
-            onUpdateStep={draft.updateStep}
-            aiLoading={aiStepsLoading}
+            analysis={analysis}
+            analysisActionPending={analysisActionPending}
+            onStartAnalysis={() => handleStartAnalysis(false)}
+            onRetryAnalysis={() => handleStartAnalysis(true)}
+            hasVideo={Boolean(processData.video)}
             generatedStatus={generatedWorkflow?.status ?? "not_configured"}
             generatedNodeCount={generatedSteps.length}
             generatedUnresolvedCount={generatedWorkflow?.unresolvedVariables.length ?? 0}

@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { ToggleRight, Pencil, GripVertical } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown } from "lucide-react";
+
 import type { StepData } from "./WorkflowStudio";
 import styles from "./StepCard.module.css";
 
@@ -10,7 +11,6 @@ type StepCardProps = {
   index: number;
   isActive: boolean;
   onClick: () => void;
-  onUpdate?: (patch: { description?: string; kind?: string; enabled?: boolean }) => void;
 };
 
 const KIND_STYLE: Record<string, string | undefined> = {
@@ -26,7 +26,6 @@ const KIND_STYLE: Record<string, string | undefined> = {
 };
 
 function renderDescription(description: string) {
-  // Split on quoted strings and render them as inline data chips
   const parts = description.split(/("[^"]*"|'[^']*')/g);
   if (parts.length === 1) return <span>{description}</span>;
 
@@ -50,90 +49,112 @@ function renderDescription(description: string) {
   );
 }
 
-export function StepCard({ step, index, isActive, onClick, onUpdate }: StepCardProps) {
+function normalizeSentence(text: string) {
+  return text.trim().replace(/\.$/, "");
+}
+
+function extractPrimaryAndContext(step: StepData) {
+  const base = normalizeSentence(step.description);
+
+  // Pattern from AI description builder: `... at "context".`
+  const match = base.match(/\s+at\s+["']([^"']+)["']$/i);
+  if (match && match.index !== undefined) {
+    return {
+      primary: base.slice(0, match.index).trim(),
+      context: match[1],
+    };
+  }
+
+  if (step.pageUrl) {
+    try {
+      const parsed = new URL(step.pageUrl);
+      const path = parsed.pathname === "/" ? "" : parsed.pathname;
+      return {
+        primary: base,
+        context: `${parsed.hostname}${path}`,
+      };
+    } catch {
+      return { primary: base, context: step.pageUrl };
+    }
+  }
+
+  return { primary: base, context: null as string | null };
+}
+
+export function StepCard({ step, index, isActive, onClick }: StepCardProps) {
   const kindClass = KIND_STYLE[step.kind] || styles.kindAction;
-  const [editing, setEditing] = useState(false);
-  const [editValue, setEditValue] = useState(step.description);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (editing && inputRef.current) {
-      inputRef.current.focus();
-      inputRef.current.select();
-    }
-  }, [editing]);
-
-  const commitEdit = () => {
-    const trimmed = editValue.trim();
-    if (trimmed && trimmed !== step.description) {
-      onUpdate?.({ description: trimmed });
-    }
-    setEditing(false);
-  };
-
-  const cancelEdit = () => {
-    setEditValue(step.description);
-    setEditing(false);
-  };
-
-  const disabled = step.enabled === false;
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const content = extractPrimaryAndContext(step);
+  const hasAiDetails =
+    step.source === "ai" &&
+    Boolean(
+      step.intent ||
+      step.uiAction ||
+        step.target ||
+        step.evidence ||
+        step.pageUrl
+    );
 
   return (
-    <div
-      className={`${styles.card} ${isActive ? styles.cardActive : ""} ${disabled ? styles.cardDisabled : ""}`}
-      onClick={onClick}
-    >
+    <div className={`${styles.card} ${isActive ? styles.cardActive : ""}`} onClick={onClick}>
       <div className={`${styles.number} ${isActive ? styles.numberActive : ""}`}>
         <span>{index + 1}</span>
       </div>
       <span className={`${styles.kindChip} ${kindClass}`}>{step.kind}</span>
       <div className={styles.info}>
-        <div className={styles.desc}>
-          {editing ? (
-            <div className={styles.editRow} onClick={(e) => e.stopPropagation()}>
-              <input
-                ref={inputRef}
-                className={styles.editInput}
-                value={editValue}
-                onChange={(e) => setEditValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitEdit();
-                  if (e.key === "Escape") cancelEdit();
-                }}
-                onBlur={commitEdit}
-              />
-            </div>
-          ) : (
-            renderDescription(step.description)
-          )}
+        <div className={styles.desc}>{renderDescription(content.primary)}</div>
+        {content.context && <div className={styles.contextLine}>{content.context}</div>}
+        {hasAiDetails && detailsOpen && (
+          <div className={styles.aiDetails} onClick={(e) => e.stopPropagation()}>
+            {step.intent && (
+              <p>
+                <strong>Intent:</strong> {step.intent}
+              </p>
+            )}
+            {step.uiAction && (
+              <p>
+                <strong>UI action:</strong> {step.uiAction}
+              </p>
+            )}
+            {step.target && (
+              <p>
+                <strong>Target:</strong> {step.target}
+              </p>
+            )}
+            {step.evidence && (
+              <p>
+                <strong>Evidence:</strong> {step.evidence}
+              </p>
+            )}
+            {step.pageUrl && (
+              <p>
+                <strong>Page URL:</strong>{" "}
+                <a href={step.pageUrl} target="_blank" rel="noreferrer">
+                  {step.pageUrl}
+                </a>
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      {hasAiDetails && (
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.actionBtn}
+            title={detailsOpen ? "Hide details" : "Show details"}
+            onClick={(e) => {
+              e.stopPropagation();
+              setDetailsOpen((prev) => !prev);
+            }}
+          >
+            <ChevronDown
+              size={16}
+              className={`${styles.actionIcon} ${detailsOpen ? styles.detailsOpen : ""}`}
+            />
+          </button>
         </div>
-      </div>
-      <div className={styles.actions}>
-        <button
-          type="button"
-          className={`${styles.actionBtn} ${disabled ? styles.toggleOff : ""}`}
-          title={disabled ? "Enable step" : "Disable step"}
-          onClick={(e) => {
-            e.stopPropagation();
-            onUpdate?.({ enabled: !disabled });
-          }}
-        >
-          <ToggleRight size={20} className={styles.toggleIcon} />
-        </button>
-        <button
-          type="button"
-          className={styles.actionBtn}
-          title="Edit description"
-          onClick={(e) => {
-            e.stopPropagation();
-            setEditValue(step.description);
-            setEditing(true);
-          }}
-        >
-          <Pencil size={16} className={styles.actionIcon} />
-        </button>
-        <GripVertical size={16} className={styles.gripIcon} />
-      </div>
+      )}
     </div>
   );
 }

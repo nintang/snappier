@@ -130,30 +130,6 @@
   font-size: 13px;
 }
 
-.addStep {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-stone-200);
-  color: var(--color-stone-400);
-  font-size: 13px;
-  font-weight: 500;
-  transition: border-color 0.15s;
-}
-
-.addStep:hover {
-  border-color: var(--color-stone-300);
-  color: var(--color-stone-600);
-}
-
-.addStep:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
 .aiLoadingBadge {
   display: inline-flex;
   align-items: center;
@@ -186,6 +162,141 @@
 
 .spinner {
   animation: spin 1s linear infinite;
+}
+
+/* Prompt Card - invites user to start analysis */
+.promptCard {
+  background: linear-gradient(135deg, #FFF3EC 0%, #FFFFFF 100%);
+  border: 1px solid var(--color-primary-border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  margin-bottom: 4px;
+}
+
+.promptContent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.promptText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-stone-700);
+  flex: 1;
+}
+
+.promptBtn {
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 600;
+  color: white;
+  background: var(--color-primary);
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.promptBtn:hover {
+  background: var(--color-primary-hover);
+  transform: translateY(-1px);
+}
+
+.promptBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Analysis Progress - subtle, integrated progress indicator */
+.analysisProgress {
+  background: var(--color-bg-white);
+  border: 1px solid var(--color-stone-200);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  margin-bottom: 4px;
+}
+
+.progressBar {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-stone-200);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.progressFill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-primary-hover) 100%);
+  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  animation: shimmer 2s infinite;
+}
+
+@keyframes shimmer {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.progressLabel {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-stone-600);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Error Card - friendly error state */
+.errorCard {
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error-border);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.errorText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-error-dark);
+  flex: 1;
+}
+
+.retryBtn {
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-error);
+  background: white;
+  border: 1px solid var(--color-error-border);
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.retryBtn:hover {
+  border-color: var(--color-error);
+  background: var(--color-bg-white);
+}
+
+.retryBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .generatedPanel {

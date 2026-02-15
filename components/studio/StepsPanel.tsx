@@ -1,6 +1,8 @@
 "use client";
 
-import { Loader2, Plus } from "lucide-react";
+import { Loader2 } from "lucide-react";
+
+import { isRunningAnalysisStatus, type ProcessAnalysisState } from "@/lib/process-types";
 import { StepCard } from "./StepCard";
 import type { StepData } from "./WorkflowStudio";
 import styles from "./StepsPanel.module.css";
@@ -11,8 +13,11 @@ type StepsPanelProps = {
   steps: StepData[];
   activeStep: string;
   onSelectStep: (id: string) => void;
-  onUpdateStep?: (id: string, patch: { description?: string; kind?: string; enabled?: boolean }) => void;
-  aiLoading?: boolean;
+  analysis?: ProcessAnalysisState | null;
+  analysisActionPending?: boolean;
+  onStartAnalysis?: () => void;
+  onRetryAnalysis?: () => void;
+  hasVideo?: boolean;
   generatedStatus?: "not_configured" | "draft" | "ready";
   generatedNodeCount?: number;
   generatedUnresolvedCount?: number;
@@ -27,8 +32,11 @@ export function StepsPanel({
   steps,
   activeStep,
   onSelectStep,
-  onUpdateStep,
-  aiLoading,
+  analysis,
+  analysisActionPending = false,
+  onStartAnalysis,
+  onRetryAnalysis,
+  hasVideo = false,
   generatedStatus = "not_configured",
   generatedNodeCount = 0,
   generatedUnresolvedCount = 0,
@@ -40,20 +48,39 @@ export function StepsPanel({
   const emptyState = "No actions captured yet for this recording.";
   const generatedStatusLabel =
     generatedStatus === "ready" ? "Ready" : generatedStatus === "draft" ? "Draft" : "Not configured";
+  const hasGeneratedWorkflow = generatedStatus === "ready" || generatedStatus === "draft";
+
+  const analysisStatus = analysis?.status ?? (hasVideo ? "idle" : "not_available");
+  const analysisProgress = analysis?.progress ?? 0;
+  const aiLoading = isRunningAnalysisStatus(analysisStatus);
+  const canStartAnalysis = hasVideo && analysisStatus === "idle";
+  const canRetryAnalysis = hasVideo && analysisStatus === "failed";
+  const canGenerateWorkflow =
+    !aiLoading && !generatePending && steps.length > 0 && Boolean(onGenerateWorkflow);
+
+  const actionLabel = generatePending
+    ? "Generating..."
+    : panelMode === "summary"
+      ? hasGeneratedWorkflow
+        ? "View Workflow"
+        : "Create Workflow"
+      : hasGeneratedWorkflow
+        ? "Regenerate"
+        : "Generate";
 
   return (
     <div className={panelMode === "generated" ? styles.panelCollapsed : styles.panel}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           <span className={styles.title}>{title}</span>
-          {panelMode === "summary" && aiLoading ? (
-            <span className={styles.aiLoadingBadge}>
-              <Loader2 size={12} className={styles.spinner} />
-              Analyzing...
-            </span>
-          ) : (
+          {panelMode === "summary" && !aiLoading && steps.length > 0 && (
             <span className={styles.stepCount}>
-              {panelMode === "summary" ? steps.length : generatedNodeCount} steps
+              {steps.length} steps
+            </span>
+          )}
+          {panelMode === "generated" && (
+            <span className={styles.stepCount}>
+              {generatedNodeCount} steps
             </span>
           )}
         </div>
@@ -64,55 +91,99 @@ export function StepsPanel({
               onClick={() => onPanelModeChange("summary")}
               type="button"
             >
-              Action Summary
+              Summary
             </button>
             <button
               className={`${styles.modeTab} ${panelMode === "generated" ? styles.modeTabActive : ""}`}
               onClick={() => onPanelModeChange("generated")}
               type="button"
             >
-              Generated Workflow
+              Workflow
             </button>
           </div>
-          {panelMode === "summary" && (
-            <button
-              className={styles.generateBtn}
-              type="button"
-              onClick={onGenerateWorkflow}
-              disabled={aiLoading || generatePending || steps.length === 0 || !onGenerateWorkflow}
-            >
-              {generatePending ? "Generating..." : "Generate Workflow"}
-            </button>
-          )}
+          <button
+            className={styles.generateBtn}
+            type="button"
+            onClick={() => {
+              if (panelMode === "summary" && hasGeneratedWorkflow) {
+                onPanelModeChange("generated");
+                return;
+              }
+              onGenerateWorkflow?.();
+            }}
+            disabled={panelMode === "summary" && hasGeneratedWorkflow ? false : !canGenerateWorkflow}
+          >
+            {actionLabel}
+          </button>
         </div>
       </div>
 
       {panelMode === "summary" && (
         <div className={styles.stepsList}>
-          {generatedError && <span className={styles.generatedError}>{generatedError}</span>}
-          {aiLoading && steps.length === 0 && (
-            <div className={styles.aiLoadingState}>
-              <Loader2 size={20} className={styles.spinner} />
-              <span>Generating workflow steps...</span>
+          {canStartAnalysis && onStartAnalysis && (
+            <div className={styles.promptCard}>
+              <div className={styles.promptContent}>
+                <p className={styles.promptText}>
+                  Your recording is ready. Let's analyze it to detect the actions you performed.
+                </p>
+                <button
+                  type="button"
+                  className={styles.promptBtn}
+                  disabled={analysisActionPending}
+                  onClick={onStartAnalysis}
+                >
+                  {analysisActionPending ? "Starting..." : "Analyze recording"}
+                </button>
+              </div>
             </div>
           )}
-          {!aiLoading && steps.length === 0 && (
+
+          {aiLoading && (
+            <div className={styles.analysisProgress}>
+              <div className={styles.progressBar}>
+                <div
+                  className={styles.progressFill}
+                  style={{ width: `${Math.max(0, Math.min(100, analysisProgress))}%` }}
+                />
+              </div>
+              <p className={styles.progressLabel}>
+                <Loader2 size={14} className={styles.spinner} />
+                Analyzing your recording... {analysisProgress}%
+              </p>
+            </div>
+          )}
+
+          {canRetryAnalysis && onRetryAnalysis && (
+            <div className={styles.errorCard}>
+              <p className={styles.errorText}>
+                {analysis?.error || "Something went wrong while analyzing your recording."}
+              </p>
+              <button
+                type="button"
+                className={styles.retryBtn}
+                disabled={analysisActionPending}
+                onClick={onRetryAnalysis}
+              >
+                {analysisActionPending ? "Retrying..." : "Try again"}
+              </button>
+            </div>
+          )}
+
+          {generatedError && <div className={styles.errorCard}><p className={styles.errorText}>{generatedError}</p></div>}
+
+          {!aiLoading && steps.length === 0 && !canStartAnalysis && !canRetryAnalysis && (
             <div className={styles.emptyState}>{emptyState}</div>
           )}
+
           {steps.map((step, i) => (
-              <StepCard
-                key={step.id}
-                step={step}
-                index={i}
-                isActive={step.id === activeStep}
-                onClick={() => onSelectStep(step.id)}
-                onUpdate={onUpdateStep ? (patch) => onUpdateStep(step.id, patch) : undefined}
-              />
-            ))}
-          <button className={styles.addStep} type="button" disabled>
-            <Plus size={16} />
-            <span>Add step</span>
-          </button>
+            <StepCard
+              key={step.id}
+              step={step}
+              index={i}
+              isActive={step.id === activeStep}
+              onClick={() => onSelectStep(step.id)}
+            />
+          ))}
         </div>
       )}
 
