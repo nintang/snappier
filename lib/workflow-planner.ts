@@ -495,60 +495,8 @@ function extractSearchKeywords(query: string): string[] {
   return Array.from(new Set(tokens));
 }
 
-const PLANNING_NOISE_PATTERNS = [
-  /\bnew tab\b/i,
-  /\bchrome tab\b/i,
-  /\bswitch to .*tab\b/i,
-  /\btab bar\b/i,
-  /\bautocomplete suggestion\b/i,
-  /\bclose button\b/i,
-  /\bbrowser back\b/i,
-  /\bstop recording\b/i,
-];
-
-function normalizeOrdinalText(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/\b(first|second|third|fourth|fifth|\d+(st|nd|rd|th))\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function isUiNoiseStep(step: WorkflowStep) {
-  const blob = [
-    step.kind,
-    step.title ?? "",
-    step.description,
-    step.target ?? "",
-    step.uiAction ?? "",
-  ]
-    .join(" ")
-    .toLowerCase();
-
-  return PLANNING_NOISE_PATTERNS.some((pattern) => pattern.test(blob));
-}
-
 function buildPlanningSignals(summarySteps: WorkflowStep[]) {
-  const cleaned: WorkflowStep[] = [];
-
-  for (const step of summarySteps) {
-    if (isUiNoiseStep(step)) continue;
-
-    const previous = cleaned[cleaned.length - 1];
-    if (previous) {
-      const prevKey = normalizeOrdinalText(
-        `${previous.kind} ${previous.title ?? ""} ${previous.description} ${previous.intent ?? ""}`
-      );
-      const nextKey = normalizeOrdinalText(
-        `${step.kind} ${step.title ?? ""} ${step.description} ${step.intent ?? ""}`
-      );
-      if (prevKey && nextKey && prevKey === nextKey) continue;
-    }
-
-    cleaned.push(step);
-  }
-
-  return cleaned.slice(0, 12);
+  return summarySteps;
 }
 
 function buildRepeatHints(summarySteps: WorkflowStep[]) {
@@ -831,7 +779,7 @@ export async function planGeneratedWorkflow({
   fetchTools = fetchComposioTools,
   now = new Date(),
 }: PlanGeneratedWorkflowOptions): Promise<GeneratedWorkflowModel> {
-  const summarySteps = buildWorkflowSteps(payload, 10);
+  const summarySteps = buildWorkflowSteps(payload);
   const heuristicPlanningSignals = buildPlanningSignals(summarySteps);
   const apiKey = process.env.AI_GATEWAY_API_KEY;
   const compactRecording = buildCompactRecording(payload);
