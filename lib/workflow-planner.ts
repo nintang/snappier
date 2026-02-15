@@ -230,6 +230,36 @@ function compactActivity(a: ProcessActivity): Record<string, unknown> {
   return entry;
 }
 
+function compactAiStep(
+  step: NonNullable<ProcessPayload["aiSteps"]>[number],
+  index: number
+): Record<string, unknown> {
+  const entry: Record<string, unknown> = {
+    type: "video.step",
+    index: index + 1,
+    kind: step.kind,
+    title: step.title,
+    description: step.description,
+    elapsedMs: step.startMs ?? null,
+    confidence: step.confidence ?? null,
+  };
+
+  if (step.intent) entry.intent = step.intent;
+  if (step.uiAction) entry.uiAction = step.uiAction;
+  if (step.target) entry.target = step.target;
+  if (step.evidence) entry.evidence = step.evidence;
+  if (step.pageUrl) {
+    try {
+      const u = new URL(step.pageUrl);
+      entry.url = `${u.hostname}${u.pathname}`;
+    } catch {
+      entry.url = step.pageUrl;
+    }
+  }
+
+  return entry;
+}
+
 function buildCompactRecording(payload: ProcessPayload): string {
   const filtered = payload.activities.filter((a) => {
     if (NOISE_TYPES.has(a.type)) return false;
@@ -237,7 +267,17 @@ function buildCompactRecording(payload: ProcessPayload): string {
     if (a.type === "page.navigation" && a.details?.trigger === "initial_snapshot") return false;
     return true;
   });
-  return JSON.stringify(filtered.map(compactActivity));
+
+  if (filtered.length > 0) {
+    return JSON.stringify(filtered.map(compactActivity));
+  }
+
+  const aiSteps = payload.aiSteps ?? [];
+  if (aiSteps.length > 0) {
+    return JSON.stringify(aiSteps.map(compactAiStep));
+  }
+
+  return "[]";
 }
 
 // ---------------------------------------------------------------------------
@@ -381,7 +421,7 @@ export async function planGeneratedWorkflow({
   const urls = collectProcessUrls(payload);
   const toolkitSlugs = await deriveToolkitSlugsFromUrls(urls);
 
-  if (payload.activities.length === 0) {
+  if (summarySteps.length === 0) {
     return {
       version: "1.0",
       engine: "composio-vercel-ai-sdk",
@@ -393,7 +433,7 @@ export async function planGeneratedWorkflow({
       unresolvedVariables: [],
       metadata: {
         reason:
-          "No recording activities available to build a generated workflow.",
+          "No recording steps available to build a generated workflow.",
         deterministicPlanStepCount,
         semanticActionCount,
         toolCandidates: detectedTools.map((tool) => tool.id),

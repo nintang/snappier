@@ -4,7 +4,7 @@ import type {
   ProcessPayload,
   SemanticAction,
   SemanticActionKind,
-} from "@/lib/process-store";
+} from "@/lib/process-types";
 
 export type WorkflowStep = {
   id: string;
@@ -13,6 +13,14 @@ export type WorkflowStep = {
   enabled: boolean;
   startMs: number;
   endMs: number;
+  source: "ai" | "semantic" | "activity" | "generated";
+  title?: string;
+  confidence?: number;
+  pageUrl?: string;
+  intent?: string;
+  uiAction?: string;
+  target?: string;
+  evidence?: string;
 };
 
 type DeterministicPlanStep = NonNullable<
@@ -93,6 +101,7 @@ function toStepFromSemantic(action: SemanticAction, index: number): WorkflowStep
     enabled: true,
     startMs,
     endMs: Math.max(startMs, endMs),
+    source: "semantic",
   };
 }
 
@@ -123,17 +132,36 @@ function toStepFromActivity(
     enabled: true,
     startMs,
     endMs: startMs,
+    source: "activity",
   };
 }
 
 function toStepFromAi(step: AiWorkflowStep, index: number): WorkflowStep {
+  const fallbackStart = index * 1000;
+  const startMs =
+    typeof step.startMs === "number" && Number.isFinite(step.startMs)
+      ? Math.max(0, Math.trunc(step.startMs))
+      : fallbackStart;
+  const rawEndMs =
+    typeof step.endMs === "number" && Number.isFinite(step.endMs)
+      ? Math.max(0, Math.trunc(step.endMs))
+      : startMs + 1000;
+
   return {
     id: `ai-${index + 1}`,
     kind: step.kind || "Action",
     description: step.description || step.title,
     enabled: true,
-    startMs: 0,
-    endMs: 0,
+    startMs,
+    endMs: Math.max(startMs, rawEndMs),
+    source: "ai",
+    title: step.title,
+    confidence: step.confidence,
+    pageUrl: step.pageUrl,
+    intent: step.intent,
+    uiAction: step.uiAction,
+    target: step.target,
+    evidence: step.evidence,
   };
 }
 
@@ -193,6 +221,7 @@ function toStepFromGenerated(step: DeterministicPlanStep, index: number): Workfl
     enabled: true,
     startMs,
     endMs: startMs + 1000,
+    source: "generated",
   };
 }
 
@@ -277,6 +306,10 @@ function safeHostFromUrl(url: string | null | undefined) {
 
 export function collectProcessUrls(payload: ProcessPayload) {
   const urls = new Set<string>();
+
+  for (const step of payload.aiSteps ?? []) {
+    if (step.pageUrl) urls.add(step.pageUrl);
+  }
 
   for (const action of payload.trace?.semanticActions ?? []) {
     if (action.url) urls.add(action.url);
@@ -383,6 +416,15 @@ function buildToolSearchBlob(payload: ProcessPayload) {
   const parts: string[] = [];
 
   parts.push(...collectProcessUrls(payload));
+  for (const step of payload.aiSteps ?? []) {
+    if (step.title) parts.push(step.title);
+    if (step.description) parts.push(step.description);
+    if (step.intent) parts.push(step.intent);
+    if (step.uiAction) parts.push(step.uiAction);
+    if (step.target) parts.push(step.target);
+    if (step.evidence) parts.push(step.evidence);
+    if (step.pageUrl) parts.push(step.pageUrl);
+  }
   for (const action of payload.trace?.semanticActions ?? []) {
     parts.push(action.description);
     if (action.url) parts.push(action.url);

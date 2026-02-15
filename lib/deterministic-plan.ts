@@ -1,4 +1,7 @@
-import type { TraceEvent } from "@/lib/process-store";
+import type { TraceEvent, DeterministicStep, DeterministicPlan } from "@/lib/process-types";
+
+// Re-export types for backward compatibility
+export type { DeterministicStep, DeterministicPlan } from "@/lib/process-types";
 
 const INPUT_GROUP_WINDOW_MS = 1200;
 const CLICK_TAB_CORRELATION_WINDOW_MS = 2500;
@@ -10,23 +13,6 @@ function isReplayableUrl(url: string | null | undefined): boolean {
   if (!trimmed) return false;
   return /^https?:\/\//i.test(trimmed);
 }
-
-export type DeterministicStep =
-  | { stepId: string; type: "tab.ensure"; tabId: number; initialUrl?: string | null }
-  | { stepId: string; type: "tab.activate"; tabId: number }
-  | { stepId: string; type: "goto"; tabId: number; url: string }
-  | { stepId: string; type: "click"; tabId: number; selector: string; opensTabId?: number | null }
-  | { stepId: string; type: "fill"; tabId: number; selector: string; value: string }
-  | { stepId: string; type: "press"; tabId: number; key: string; selector?: string | null }
-  | { stepId: string; type: "submit"; tabId: number; selector?: string | null };
-
-export type DeterministicPlan = {
-  version: "1.0";
-  generatedAt: string;
-  tabIds: number[];
-  steps: DeterministicStep[];
-  unavailableReason?: string | null;
-};
 
 type FillBuffer = {
   tabId: number;
