@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useAuth } from "@clerk/nextjs";
 import { TriangleAlert } from "lucide-react";
 import { StudioHeader } from "../ui/StudioHeader";
 import { RecordingPanel } from "./RecordingPanel";
@@ -87,6 +88,7 @@ function parseConnectionMap(raw: string | null) {
 export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { userId } = useAuth();
   const [processData, setProcessData] = useState<ProcessPayload | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -314,10 +316,11 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
   // Load cached connections instantly, then verify against Composio
   useEffect(() => {
     if (typeof window === "undefined" || tools.length === 0) return;
+    if (!userId) return;
     let canceled = false;
 
     // Show cached values immediately for fast rendering
-    const key = getConnectionStorageKey(workflowId);
+    const key = getConnectionStorageKey(userId);
     const persisted = parseConnectionMap(window.localStorage.getItem(key));
     const cached: Record<string, boolean> = {};
     for (const tool of tools) {
@@ -330,7 +333,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
       tools.map(async (tool) => {
         try {
           const res = await fetch(
-            `/api/connections/status?entityId=${encodeURIComponent(workflowId)}&toolId=${encodeURIComponent(tool.id)}`
+            `/api/connections/status?toolId=${encodeURIComponent(tool.id)}`
           );
           if (!res.ok) return { toolId: tool.id, connected: false };
           const data = (await res.json()) as { toolId: string; connected: boolean };
@@ -351,7 +354,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     });
 
     return () => { canceled = true; };
-  }, [workflowId, tools]);
+  }, [tools, userId]);
 
   const connectedCount = tools.reduce((count, tool) => {
     return count + (connections[tool.id] ? 1 : 0);
@@ -632,6 +635,20 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
         </div>
       )}
       {runStatusText && <div className={styles.runStatus}>{runStatusText}</div>}
+      {hasMissingConnections && (
+        <div className={styles.connectionCta}>
+          <span className={styles.connectionCtaText}>
+            Required tools are not connected for this workflow.
+          </span>
+          <button
+            type="button"
+            className={styles.connectionCtaBtn}
+            onClick={() => router.push(`/connect/${encodeURIComponent(workflowId)}`)}
+          >
+            Connect required tools
+          </button>
+        </div>
+      )}
 
       <div className={styles.body}>
         <RecordingPanel
