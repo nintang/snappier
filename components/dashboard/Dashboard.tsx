@@ -514,6 +514,9 @@ export function Dashboard() {
                   <Sparkles size={15} />
                   <span>{examplePending ? "Preparing Example..." : "Try Example"}</span>
                 </button>
+                <Link href="/video-understanding-demo" className={styles.ctaSecondary}>
+                  <span>Video Understanding Demo</span>
+                </Link>
               </div>
               <input
                 ref={uploadInputRef}

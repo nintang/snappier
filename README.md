@@ -18,6 +18,15 @@ npm run dev
 
 App URL: `http://localhost:3000`
 
+## Gemini video understanding demo
+1. Add `GEMINI_API_KEY=...` to `.env.local`.
+2. Run the app and open `http://localhost:3000/video-understanding-demo`.
+3. Upload a short Chrome recording and click **Analyze Video**.
+4. (Optional) Set `GEMINI_VIDEO_MODEL=gemini-3-pro-preview` or another video-capable model.
+
+This demo uses Gemini File API upload + analysis and asks for structured step output:
+`{ title, intent, ui_action, target, evidence }`.
+
 ## Load extension in Chrome
 1. Go to `chrome://extensions`
 2. Enable **Developer mode**

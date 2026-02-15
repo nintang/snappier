@@ -14,6 +14,7 @@
     "@ai-sdk/gateway": "^3.0.46",
     "@composio/core": "^0.6.3",
     "@composio/vercel": "^0.6.3",
+    "@google/genai": "^1.41.0",
     "@google/generative-ai": "^0.24.1",
     "@xyflow/react": "^12.10.0",
     "ai": "^6.0.86",

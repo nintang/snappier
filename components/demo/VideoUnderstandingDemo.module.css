@@ -1,0 +1,264 @@
+.page {
+  min-height: 100dvh;
+  background: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.main {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+  padding: 28px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.intro {
+  background: linear-gradient(145deg, #fff7ed 0%, #ffffff 100%);
+  border: 1px solid #fed7aa;
+  border-radius: var(--radius-xl);
+  padding: 24px;
+}
+
+.kicker {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-primary);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: clamp(28px, 4.1vw, 44px);
+  line-height: 1.1;
+  color: var(--color-stone-900);
+}
+
+.subtitle {
+  margin: 12px 0 0;
+  color: var(--color-stone-600);
+  max-width: 720px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.tip {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--color-stone-500);
+}
+
+.tip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  background: #f5f5f4;
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+}
+
+.panel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.form,
+.previewWrap {
+  background: white;
+  border: 1px solid var(--color-stone-200);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-800);
+}
+
+.fileInput {
+  font-size: 13px;
+  color: var(--color-stone-700);
+}
+
+.meta {
+  margin: -2px 0 4px;
+  font-size: 12px;
+  color: var(--color-stone-500);
+}
+
+.textarea {
+  resize: vertical;
+  border: 1px solid var(--color-stone-300);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  background: var(--color-bg-white);
+  color: var(--color-stone-800);
+  line-height: 1.5;
+  min-height: 88px;
+}
+
+.actions {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.submit {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  background: var(--color-stone-900);
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.backLink {
+  font-size: 13px;
+  color: var(--color-stone-600);
+  font-weight: 500;
+}
+
+.backLink:hover {
+  color: var(--color-stone-800);
+}
+
+.error {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--color-error);
+}
+
+.previewWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.previewLabel {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-stone-700);
+  font-weight: 600;
+}
+
+.preview {
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+  background: #000;
+  min-height: 220px;
+  max-height: 360px;
+}
+
+.results {
+  background: white;
+  border: 1px solid var(--color-stone-200);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+}
+
+.resultsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.resultsTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  color: var(--color-stone-900);
+  font-size: 24px;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: var(--radius-full);
+  border: 1px solid #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+  padding: 4px 10px;
+}
+
+.stepList {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stepCard {
+  list-style: none;
+  border: 1px solid var(--color-stone-200);
+  border-radius: var(--radius-lg);
+  background: var(--color-stone-50);
+  padding: 14px;
+}
+
+.stepTitle {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-stone-900);
+}
+
+.stepCard p {
+  margin: 7px 0 0;
+  font-size: 13px;
+  color: var(--color-stone-700);
+  line-height: 1.5;
+}
+
+.rawDetails {
+  margin-top: 14px;
+}
+
+.rawDetails summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-stone-700);
+}
+
+.rawText {
+  margin: 10px 0 0;
+  border-radius: var(--radius-md);
+  background: #111827;
+  color: #e5e7eb;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+}
+
+@media (max-width: 960px) {
+  .panel {
+    grid-template-columns: 1fr;
+  }
+
+  .preview {
+    max-height: none;
+  }
+}
