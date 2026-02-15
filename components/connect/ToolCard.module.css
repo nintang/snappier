@@ -146,6 +146,17 @@
   background: #fff;
 }
 
+.settingsButton:hover {
+  background: var(--color-stone-100);
+}
+
+.settingsButton:disabled {
+  color: var(--color-stone-400);
+  border-color: var(--color-stone-200);
+  background: var(--color-stone-100);
+  cursor: not-allowed;
+}
+
 .connectButton {
   color: #fff;
   background: var(--color-primary);

@@ -76,6 +76,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
   const [searchValue, setSearchValue] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [connecting, setConnecting] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 12;
@@ -91,9 +92,7 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
     try {
       const [toolkitsRes, connectionsRes, detectedRes] = await Promise.all([
         fetch("/api/toolkits", { cache: "no-store" }),
-        fetch(`/api/connections/all?entityId=${encodeURIComponent(workflowId)}`, {
-          cache: "no-store",
-        }),
+        fetch("/api/connections/all", { cache: "no-store" }),
         globalMode
           ? Promise.resolve(undefined)
           : fetch(`/api/process/${encodeURIComponent(workflowId)}/detected-tools`, {
@@ -306,15 +305,14 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
     setConnecting(toolId);
 
     try {
-      const callbackUrl = `${window.location.origin}/api/connections/callback?entityId=${encodeURIComponent(workflowId)}&returnTo=${encodeURIComponent(window.location.pathname)}`;
+      const returnTo = `${window.location.pathname}${window.location.search}`;
 
       const res = await fetch("/api/connections/initiate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           toolId,
-          entityId: workflowId,
-          redirectUrl: callbackUrl,
+          returnTo,
         }),
       });
 
@@ -331,6 +329,37 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
         error instanceof Error ? error.message : "Unable to start connection flow.",
       );
       setConnecting(null);
+    }
+  };
+
+  const handleDisconnect = async (toolId: string) => {
+    setDisconnecting(toolId);
+
+    try {
+      const res = await fetch("/api/connections/disconnect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ toolId }),
+      });
+
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(err?.error ?? "Failed to disconnect integration");
+      }
+
+      setConnectedSlugs((prev) => {
+        const next = new Set(prev);
+        next.delete(toolId);
+        return next;
+      });
+      setLoadWarning(`Disconnected ${toolId}.`);
+    } catch (error) {
+      console.error("[ConnectionGate] disconnect error:", error);
+      setLoadWarning(
+        error instanceof Error ? error.message : "Unable to disconnect integration.",
+      );
+    } finally {
+      setDisconnecting(null);
     }
   };
 
@@ -479,7 +508,9 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                             connected={tool.connected}
                             required={true}
                             connectDisabled={!tool.connected && connecting === tool.slug}
+                            disconnectDisabled={tool.connected && disconnecting === tool.slug}
                             onConnect={!tool.connected ? handleConnect : undefined}
+                            onDisconnect={tool.connected ? handleDisconnect : undefined}
                             viewMode={viewMode}
                           />
                         ))}
@@ -513,6 +544,8 @@ export function ConnectionGate({ workflowId, globalMode = false }: ConnectionGat
                           logo={tool.logo}
                           connected={true}
                           required={tool.required}
+                          disconnectDisabled={disconnecting === tool.slug}
+                          onDisconnect={handleDisconnect}
                           viewMode={viewMode}
                         />
                       ))}

@@ -6,8 +6,6 @@ import { motion } from "framer-motion";
 import { Plug } from "lucide-react";
 import styles from "./ConnectedApps.module.css";
 
-const DEFAULT_ENTITY_ID = "default";
-
 type ToolkitItem = {
   slug: string;
   name: string;
@@ -69,7 +67,7 @@ export function ConnectedApps() {
     try {
       const [toolkitsRes, statusRes] = await Promise.all([
         fetch("/api/toolkits", { cache: "no-store" }),
-        fetch(`/api/connections/all?entityId=${encodeURIComponent(DEFAULT_ENTITY_ID)}`, { cache: "no-store" }),
+        fetch("/api/connections/all", { cache: "no-store" }),
       ]);
 
       if (toolkitsRes.ok) {
@@ -97,14 +95,13 @@ export function ConnectedApps() {
   const handleConnect = async (slug: string) => {
     setConnecting(slug);
     try {
-      const callbackUrl = `${window.location.origin}/api/connections/callback?entityId=${encodeURIComponent(DEFAULT_ENTITY_ID)}&returnTo=${encodeURIComponent(window.location.pathname)}`;
+      const returnTo = `${window.location.pathname}${window.location.search}`;
       const res = await fetch("/api/connections/initiate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           toolId: slug,
-          entityId: DEFAULT_ENTITY_ID,
-          redirectUrl: callbackUrl,
+          returnTo,
         }),
       });
       if (!res.ok) {

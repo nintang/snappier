@@ -1,25 +1,33 @@
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 
 import { isToolConnected } from "@/lib/composio";
 
 /**
- * GET /api/connections/status?entityId=<userId>&toolId=<toolkitSlug>
+ * GET /api/connections/status?toolId=<toolkitSlug>
  *
- * Checks whether a user has an active Composio connection for a given toolkit.
+ * Checks whether the authenticated user has an active Composio connection for a toolkit.
  * `toolId` is now a Composio toolkit slug directly.
  */
 export async function GET(request: Request) {
+  const { userId } = await auth();
+  if (!userId) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 401 }
+    );
+  }
+
   const { searchParams } = new URL(request.url);
-  const entityId = searchParams.get("entityId") ?? "";
   const toolId = searchParams.get("toolId") ?? "";
 
-  if (!entityId || !toolId) {
+  if (!toolId) {
     return NextResponse.json(
-      { error: "entityId and toolId are required" },
+      { error: "toolId is required" },
       { status: 400 }
     );
   }
 
-  const connected = await isToolConnected(entityId, toolId);
+  const connected = await isToolConnected(userId, toolId);
   return NextResponse.json({ toolId, connected });
 }

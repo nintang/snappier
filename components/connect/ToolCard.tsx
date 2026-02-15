@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import { Check, Plug, Settings } from "lucide-react";
+import { Check, Plug, Unplug } from "lucide-react";
 import styles from "./ToolCard.module.css";
 
 type ToolCardProps = {
@@ -14,7 +14,9 @@ type ToolCardProps = {
   connected: boolean;
   required: boolean;
   connectDisabled?: boolean;
+  disconnectDisabled?: boolean;
   onConnect?: (toolId: string) => void | Promise<void>;
+  onDisconnect?: (toolId: string) => void | Promise<void>;
   viewMode?: "grid" | "list";
 };
 
@@ -27,7 +29,9 @@ export function ToolCard({
   connected,
   required,
   connectDisabled = false,
+  disconnectDisabled = false,
   onConnect,
+  onDisconnect,
   viewMode = "grid",
 }: ToolCardProps) {
   const [logoFailed, setLogoFailed] = useState(false);
@@ -74,9 +78,14 @@ export function ToolCard({
       <div className={styles.footer}>
         <span className={styles.category}>{category || "Other"}</span>
         {connected ? (
-          <button className={styles.settingsButton} type="button">
-            <Settings size={12} />
-            <span>Settings</span>
+          <button
+            className={styles.settingsButton}
+            type="button"
+            onClick={() => onDisconnect?.(id)}
+            disabled={disconnectDisabled}
+          >
+            <Unplug size={12} />
+            <span>{disconnectDisabled ? "Disconnecting..." : "Disconnect"}</span>
           </button>
         ) : (
           <button
