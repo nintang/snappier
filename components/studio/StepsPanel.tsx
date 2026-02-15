@@ -44,7 +44,6 @@ export function StepsPanel({
   generatePending = false,
   generatedError,
 }: StepsPanelProps) {
-  const title = panelMode === "summary" ? "AI Action Summary" : "Generated Workflow";
   const emptyState = "No actions captured yet for this recording.";
   const generatedStatusLabel =
     generatedStatus === "ready" ? "Ready" : generatedStatus === "draft" ? "Draft" : "Not configured";
@@ -72,7 +71,6 @@ export function StepsPanel({
     <div className={panelMode === "generated" ? styles.panelCollapsed : styles.panel}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
-          <span className={styles.title}>{title}</span>
           {panelMode === "summary" && !aiLoading && steps.length > 0 && (
             <span className={styles.stepCount}>
               {steps.length} steps
@@ -124,7 +122,7 @@ export function StepsPanel({
             <div className={styles.promptCard}>
               <div className={styles.promptContent}>
                 <p className={styles.promptText}>
-                  Your recording is ready. Let's analyze it to detect the actions you performed.
+                  Your recording is ready. Let&apos;s analyze it to detect the actions you performed.
                 </p>
                 <button
                   type="button"
