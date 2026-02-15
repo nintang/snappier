@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 import {
   buildDeterministicPlan,
   normalizeDeterministicPlan,
   type DeterministicPlan,
 } from "@/lib/deterministic-plan";
+import { storage } from "@/lib/storage-backend";
 import { deriveSemanticActions } from "@/lib/trace-semantics";
 
 // Re-export all types and utilities from process-types.ts for backward compatibility
@@ -43,6 +42,17 @@ export type {
   ProcessAnalysisPatch,
 } from "@/lib/process-types";
 export { isRunningAnalysisStatus } from "@/lib/process-types";
+
+export type TranscriptSegment = {
+  startMs: number;
+  endMs: number;
+  text: string;
+};
+
+export type Transcript = {
+  fullText: string;
+  segments: TranscriptSegment[];
+};
 
 // Import types for internal use
 import type {
@@ -112,9 +122,6 @@ type PersistedProcessPayload = Omit<ProcessPayload, "trace"> & {
   trace: SessionTraceV3 | null;
 };
 
-const STORE_DIR = path.join(process.cwd(), ".process-store");
-const VIDEO_DIR = path.join(STORE_DIR, "videos");
-const PROCESS_FILE_SUFFIX = ".json";
 const MAX_ACTIVITY_COUNT = 5000;
 const MAX_RAW_EVENTS = 15000;
 const MAX_SEMANTIC_ACTIONS = 2000;
@@ -135,17 +142,12 @@ const ANALYSIS_STATUSES: ProcessAnalysisStatus[] = [
 
 const processLocks = new Map<string, Promise<unknown>>();
 
-function getProcessFilePath(id: string) {
-  return path.join(STORE_DIR, `${id}${PROCESS_FILE_SUFFIX}`);
+function getProcessKey(id: string): string {
+  return `processes/${id}.json`;
 }
 
-async function ensureStoreDir() {
-  await mkdir(STORE_DIR, { recursive: true });
-}
-
-async function ensureVideoDir() {
-  await ensureStoreDir();
-  await mkdir(VIDEO_DIR, { recursive: true });
+function getVideoKey(fileName: string): string {
+  return `videos/${fileName}`;
 }
 
 function extensionFromMimeType(mimeType: string) {
@@ -160,17 +162,11 @@ function getVideoFileName(id: string, mimeType: string) {
   return `${id}.${extension}`;
 }
 
-function getVideoFilePath(fileName: string) {
-  return path.join(VIDEO_DIR, path.basename(fileName));
-}
-
 async function writeProcessVideoFile(id: string, video: ProcessVideoInput): Promise<ProcessVideo> {
-  await ensureVideoDir();
   const mimeType = normalizeText(video.mimeType, "video/webm", 120);
   const bytes = Buffer.from(video.bytes);
   const fileName = getVideoFileName(id, mimeType);
-  const filePath = getVideoFilePath(fileName);
-  await writeFile(filePath, bytes);
+  await storage.putBinary(getVideoKey(fileName), bytes);
   return {
     mimeType,
     fileName,
@@ -179,19 +175,12 @@ async function writeProcessVideoFile(id: string, video: ProcessVideoInput): Prom
 }
 
 async function deleteVideoFile(fileName: string) {
-  const safeFileName = path.basename(fileName);
+  const safeFileName = fileName.split("/").pop() || "";
   if (!safeFileName) return;
-  const filePath = getVideoFilePath(safeFileName);
-  try {
-    await unlink(filePath);
-  } catch {
-    // best effort cleanup
-  }
+  await storage.delete(getVideoKey(safeFileName));
 }
 
 export async function saveProcessResult(id: string, payload: ProcessPayload) {
-  await ensureStoreDir();
-  const filePath = getProcessFilePath(id);
   const hasAiSteps = Boolean(payload.aiSteps && payload.aiSteps.length > 0);
   const persistedPayload: PersistedProcessPayload = {
     ...payload,
@@ -202,7 +191,7 @@ export async function saveProcessResult(id: string, payload: ProcessPayload) {
       fallbackTimestamp: payload.completedAt,
     }),
   };
-  await writeFile(filePath, JSON.stringify(persistedPayload), "utf8");
+  await storage.putText(getProcessKey(id), JSON.stringify(persistedPayload));
 }
 
 export async function updateProcessResult(
@@ -278,37 +267,28 @@ export async function patchProcessAnalysis(id: string, patch: ProcessAnalysisPat
   });
 }
 
-export async function patchProcessAiSteps(
-  id: string,
-  aiSteps: AiWorkflowStep[],
-  options?: { analysis?: ProcessAnalysisPatch }
-) {
-  return updateProcessResult(id, (current) => {
-    const normalizedAiSteps = normalizeAiWorkflowSteps(aiSteps);
-    const hasAiSteps = normalizedAiSteps.length > 0;
-    const defaultAnalysisPatch: ProcessAnalysisPatch = hasAiSteps
-      ? {
-          status: "completed",
-          progress: 100,
-          message: "Analysis completed.",
-          error: null,
-        }
-      : {};
+export async function patchProcessAiSteps(id: string, aiSteps: AiWorkflowStep[]) {
+  try {
+    const content = await storage.getText(getProcessKey(id));
+    if (!content) return;
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    parsed.aiSteps = aiSteps;
+    await storage.putText(getProcessKey(id), JSON.stringify(parsed));
+  } catch {
+    // best effort — process may have been deleted
+  }
+}
 
-    const mergedAnalysisPatch = {
-      ...defaultAnalysisPatch,
-      ...(options?.analysis ?? {}),
-    };
-
-    return {
-      ...current,
-      aiSteps: hasAiSteps ? normalizedAiSteps : null,
-      analysis: mergeProcessAnalysisState(current.analysis, mergedAnalysisPatch, {
-        hasVideo: Boolean(current.video),
-        hasAiSteps,
-      }),
-    };
-  });
+export async function patchProcessTranscript(id: string, transcript: Transcript) {
+  try {
+    const content = await storage.getText(getProcessKey(id));
+    if (!content) return;
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    parsed.transcript = transcript;
+    await storage.putText(getProcessKey(id), JSON.stringify(parsed));
+  } catch {
+    // best effort — process may have been deleted
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1430,13 +1410,13 @@ function normalizeVideoRef(video: unknown): ProcessVideo | null {
   const sizeRaw = normalizeFiniteNumber(video.sizeBytes);
   const sizeBytes = sizeRaw === null ? null : Math.max(0, Math.trunc(sizeRaw));
   if (!mimeType || !fileName || sizeBytes === null) return null;
-  return { mimeType, fileName: path.basename(fileName), sizeBytes };
+  return { mimeType, fileName: (fileName.split("/").pop() || fileName), sizeBytes };
 }
 
 export async function getProcessResult(id: string) {
-  const filePath = getProcessFilePath(id);
   try {
-    const content = await readFile(filePath, "utf8");
+    const content = await storage.getText(getProcessKey(id));
+    if (!content) return null;
     const parsed = JSON.parse(content) as Partial<ProcessPayload>;
 
     const sourceTabIdRaw = normalizeFiniteNumber(parsed.sourceTabId);
@@ -1526,20 +1506,14 @@ export async function getProcessResult(id: string) {
 export async function listProcessResults(limit = 50) {
   const normalizedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50;
 
-  let entries: Awaited<ReturnType<typeof readdir>>;
-  try {
-    entries = await readdir(STORE_DIR, { withFileTypes: true });
-  } catch {
-    return [] as Array<{ id: string; payload: ProcessPayload }>;
-  }
-
-  const ids = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(PROCESS_FILE_SUFFIX))
-    .map((entry) => entry.name.slice(0, -PROCESS_FILE_SUFFIX.length))
+  const keys = await storage.list("processes/");
+  const ids = keys
+    .filter((key) => key.endsWith(".json"))
+    .map((key) => key.slice("processes/".length, -".json".length))
     .filter(Boolean);
 
   const records = await Promise.all(
-    ids.map(async (id) => {
+    ids.map(async (id: string) => {
       const payload = await getProcessResult(id);
       if (!payload) return null;
       return { id, payload };
@@ -1591,9 +1565,8 @@ export async function deleteProcessResult(id: string) {
     await deleteVideoFile(existing.video.fileName);
   }
 
-  const filePath = getProcessFilePath(id);
   try {
-    await unlink(filePath);
+    await storage.delete(getProcessKey(id));
     return true;
   } catch {
     return false;
@@ -1603,9 +1576,9 @@ export async function deleteProcessResult(id: string) {
 export async function getProcessVideoData(id: string) {
   const payload = await getProcessResult(id);
   if (!payload?.video) return null;
-  const filePath = getVideoFilePath(payload.video.fileName);
   try {
-    const bytes = await readFile(filePath);
+    const bytes = await storage.getBinary(getVideoKey(payload.video.fileName));
+    if (!bytes) return null;
     return {
       mimeType: payload.video.mimeType || "video/webm",
       bytes,

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { storage } from "@/lib/storage-backend";
 
 export type RunEngine = "composio" | "deterministic" | "semantic";
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -36,9 +35,6 @@ export type RunRecord = {
   logs: string[];
 };
 
-const STORE_DIR = path.join(process.cwd(), ".process-store");
-const RUN_DIR = path.join(STORE_DIR, "runs");
-const RUN_FILE_SUFFIX = ".json";
 const MAX_LOG_LINES = 500;
 
 function normalizeText(value: unknown, fallback = "", maxLength = 600) {
@@ -142,16 +138,12 @@ function normalizeRunRecord(input: unknown): RunRecord | null {
   };
 }
 
-function getRunFilePath(id: string) {
-  return path.join(RUN_DIR, `${id}${RUN_FILE_SUFFIX}`);
+function getRunKey(id: string): string {
+  return `runs/${id}.json`;
 }
 
 function isTerminalStatus(status: RunStatus) {
   return status === "succeeded" || status === "failed" || status === "cancelled";
-}
-
-async function ensureRunDir() {
-  await mkdir(RUN_DIR, { recursive: true });
 }
 
 export async function createRun(input: {
@@ -160,8 +152,6 @@ export async function createRun(input: {
   source: string;
   engine?: RunEngine;
 }): Promise<RunRecord> {
-  await ensureRunDir();
-
   const now = new Date().toISOString();
   const run: RunRecord = {
     id: randomUUID(),
@@ -181,14 +171,15 @@ export async function createRun(input: {
     logs: [],
   };
 
-  await writeFile(getRunFilePath(run.id), JSON.stringify(run), "utf8");
+  await storage.putText(getRunKey(run.id), JSON.stringify(run));
   return run;
 }
 
 export async function getRun(id: string): Promise<RunRecord | null> {
-  const filePath = getRunFilePath(path.basename(id));
   try {
-    const content = await readFile(filePath, "utf8");
+    const safeId = id.split("/").pop() || id;
+    const content = await storage.getText(getRunKey(safeId));
+    if (!content) return null;
     return normalizeRunRecord(JSON.parse(content));
   } catch {
     return null;
@@ -196,8 +187,8 @@ export async function getRun(id: string): Promise<RunRecord | null> {
 }
 
 export async function saveRun(record: RunRecord): Promise<void> {
-  await ensureRunDir();
-  await writeFile(getRunFilePath(path.basename(record.id)), JSON.stringify(record), "utf8");
+  const safeId = record.id.split("/").pop() || record.id;
+  await storage.putText(getRunKey(safeId), JSON.stringify(record));
 }
 
 // In-memory per-run lock to prevent concurrent read-modify-write races
@@ -223,16 +214,12 @@ export async function updateRun(
 
 export async function listRuns(limit = 100): Promise<RunRecord[]> {
   const normalizedLimit = Number.isFinite(limit) ? Math.min(500, Math.max(1, Math.trunc(limit))) : 100;
-  let entries: Awaited<ReturnType<typeof readdir>>;
-  try {
-    entries = await readdir(RUN_DIR, { withFileTypes: true });
-  } catch {
-    return [];
-  }
 
-  const ids = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(RUN_FILE_SUFFIX))
-    .map((entry) => entry.name.slice(0, -RUN_FILE_SUFFIX.length));
+  const keys = await storage.list("runs/");
+  const ids = keys
+    .filter((key) => key.endsWith(".json"))
+    .map((key) => key.slice("runs/".length, -".json".length))
+    .filter(Boolean);
 
   const runs = await Promise.all(ids.map((id) => getRun(id)));
   return runs
