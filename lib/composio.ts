@@ -75,3 +75,24 @@ export async function getToolsForUser(
 ) {
   return composioClient.tools.get(userId, { toolkits: toolkitSlugs });
 }
+
+/**
+ * Create a Composio tool router session for a user with specific toolkits.
+ * The tool router handles connection management and provides all tools for the session.
+ *
+ * Returns a session object with:
+ * - `sessionId`: unique session identifier
+ * - `tools()`: returns all tools formatted for Vercel AI SDK
+ * - `authorize()`: handle missing connections
+ * - `toolkits()`: check toolkit connection states
+ */
+export async function createToolRouterSession(
+  userId: string,
+  toolkitSlugs: string[]
+) {
+  const session = await composioClient.toolRouter.create(userId, {
+    toolkits: toolkitSlugs,
+    manageConnections: true,
+  });
+  return session;
+}
