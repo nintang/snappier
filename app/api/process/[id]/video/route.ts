@@ -19,11 +19,7 @@ function normalizeOwnerScope(ownerId?: string | null): string | null {
 }
 
 function isR2Configured() {
-  // Mirrors lib/storage-backend.ts so we don't generate signed URLs when the app
-  // is using local disk storage in development.
-  if (process.env.NODE_ENV !== "production" && process.env.USE_R2 !== "1") {
-    return false;
-  }
+  // Use R2 when all credentials are present, matching lib/storage-backend.ts.
   return Boolean(
     process.env.R2_ACCOUNT_ID &&
       process.env.R2_ACCESS_KEY_ID &&
