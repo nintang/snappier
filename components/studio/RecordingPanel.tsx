@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Play } from "lucide-react";
+import type { Transcript } from "@/lib/process-types";
 import {
   findActiveTimestampId,
+  formatClockTime,
   type RecordingTimestamp,
 } from "@/lib/process-presenter";
 import { OverflowMarquee } from "@/components/ui/OverflowMarquee";
@@ -13,6 +15,7 @@ type RecordingPanelProps = {
   processId: string;
   hasVideo: boolean;
   timestamps: RecordingTimestamp[];
+  transcript?: Transcript | null;
 };
 
 const AUTO_SCROLL_DEBOUNCE_MS = 250;
@@ -24,6 +27,7 @@ export function RecordingPanel({
   processId,
   hasVideo,
   timestamps,
+  transcript,
 }: RecordingPanelProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timestampRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -162,6 +166,31 @@ export function RecordingPanel({
             )}
           </div>
         </div>
+
+        {transcript && (transcript.fullText || transcript.segments.length > 0) && (
+          <div className={styles.transcript}>
+            <span className={styles.timestampsLabel}>TRANSCRIPT</span>
+            <div className={styles.transcriptContent}>
+              {transcript.segments.length > 0 ? (
+                transcript.segments.map((seg, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className={styles.transcriptSegment}
+                    onClick={() => jumpTo(seg.startMs / 1000)}
+                  >
+                    <span className={styles.transcriptTime}>
+                      {formatClockTime(Math.floor(seg.startMs / 1000))}
+                    </span>
+                    <span className={styles.transcriptText}>{seg.text}</span>
+                  </button>
+                ))
+              ) : (
+                <p className={styles.transcriptText}>{transcript.fullText}</p>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className={styles.timestamps}>
           <span className={styles.timestampsLabel}>TIMESTAMPS</span>
