@@ -13,6 +13,7 @@ import {
   Square,
   ExternalLink,
   Upload,
+  Trash2,
 } from "lucide-react";
 import { AppHeader } from "../ui/AppHeader";
 import { ConnectedApps } from "./ConnectedApps";
@@ -30,6 +31,7 @@ type ProcessSummary = {
   workflow: string;
   source: string;
   status: "succeeded" | "failed" | "cancelled";
+  hasVideo?: boolean;
 };
 
 type ProcessListResponse = {
@@ -57,6 +59,7 @@ export function Dashboard() {
   const [statusText, setStatusText] = useState("");
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
   const [recentRecordings, setRecentRecordings] = useState<ProcessSummary[]>([]);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -65,30 +68,46 @@ export function Dashboard() {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const carouselTrackRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    let canceled = false;
-
-    const loadRecentRecordings = async () => {
-      try {
-        const response = await fetch("/api/process?limit=6", { cache: "no-store" });
-        if (!response.ok) {
-          throw new Error(`Failed to fetch recordings (${response.status})`);
-        }
-        const body = (await response.json()) as ProcessListResponse;
-        if (canceled) return;
-        setRecentRecordings(Array.isArray(body.processes) ? body.processes : []);
-      } catch (error) {
-        if (canceled) return;
-        console.error("Failed to load recordings:", error);
+  const loadRecentRecordings = useCallback(async () => {
+    try {
+      const response = await fetch("/api/process?limit=6", { cache: "no-store" });
+      if (!response.ok) {
+        throw new Error(`Failed to fetch recordings (${response.status})`);
       }
-    };
-
-    void loadRecentRecordings();
-
-    return () => {
-      canceled = true;
-    };
+      const body = (await response.json()) as ProcessListResponse;
+      setRecentRecordings(Array.isArray(body.processes) ? body.processes : []);
+    } catch (error) {
+      console.error("Failed to load recordings:", error);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadRecentRecordings();
+  }, [loadRecentRecordings]);
+
+  const handleDeleteRecording = useCallback(
+    async (e: React.MouseEvent, id: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (deletingId) return;
+      if (!window.confirm("Delete this recording? This cannot be undone.")) return;
+      setDeletingId(id);
+      try {
+        const response = await fetch(`/api/process/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+        });
+        if (!response.ok) {
+          throw new Error(`Delete failed (${response.status})`);
+        }
+        setRecentRecordings((prev) => prev.filter((r) => r.id !== id));
+      } catch (error) {
+        console.error("Failed to delete recording:", error);
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [deletingId]
+  );
 
   const stopStreamTracks = useCallback(() => {
     if (streamRef.current) {
@@ -139,6 +158,43 @@ export function Dashboard() {
     return target.uploadedVideo;
   }, []);
 
+  /** Fallback when R2 is not configured (e.g. dev without USE_R2=1): send video inline to POST /api/process */
+  const uploadVideoInline = useCallback(async (
+    video: Blob,
+    startedAt: string,
+    completedAt: string
+  ): Promise<string> => {
+    const mimeType = video.type || "video/webm";
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result as string;
+        const base64Part = result.includes(",") ? result.split(",")[1] : result;
+        resolve(base64Part || "");
+      };
+      reader.onerror = () => reject(new Error("Failed to read recording."));
+      reader.readAsDataURL(video);
+    });
+
+    const response = await fetch("/api/process", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourceTabId: sourceTabId || null,
+        startedAt,
+        completedAt,
+        note: "Browser recording captured from dashboard",
+        video: { mimeType, base64 },
+      }),
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      throw new Error(payload?.error || `Upload failed (${response.status})`);
+    }
+    const { processId } = (await response.json()) as { processId: string };
+    return processId;
+  }, [sourceTabId]);
+
   const stopRecording = useCallback(async () => {
     const recorder = recorderRef.current;
     if (!recorder || recorder.state !== "recording") return;
@@ -157,6 +213,9 @@ export function Dashboard() {
       }, { once: true });
     });
 
+    if (recorder.state === "recording") {
+      recorder.requestData();
+    }
     recorder.stop();
     stopStreamTracks();
 
@@ -171,34 +230,56 @@ export function Dashboard() {
       return;
     }
 
+    if (!videoBlob.size) {
+      setStatusText("No recording data captured. Record for at least 1–2 seconds, then stop.");
+      setRecordingState("idle");
+      recorderRef.current = null;
+      chunksRef.current = [];
+      return;
+    }
+
     const completedAt = new Date().toISOString();
 
     setRecordingState("uploading");
     setStatusText("Uploading recording to storage...");
 
+    const startedAt = startedAtRef.current || completedAt;
+
     try {
-      const uploadedVideo = await uploadVideoDirect(videoBlob, "browser-recording.webm");
-      setStatusText("Finalizing process for AI analysis...");
+      let processId: string;
 
-      const response = await fetch("/api/process/complete", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sourceTabId: sourceTabId || null,
-          startedAt: startedAtRef.current || completedAt,
-          completedAt,
-          note: "Browser recording captured from dashboard",
-          uploadedVideo,
-        }),
-      });
+      try {
+        const uploadedVideo = await uploadVideoDirect(videoBlob, "browser-recording.webm");
+        setStatusText("Finalizing process for AI analysis...");
 
-      if (!response.ok) {
-        throw new Error(`Upload failed with status ${response.status}`);
+        const response = await fetch("/api/process/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sourceTabId: sourceTabId || null,
+            startedAt,
+            completedAt,
+            note: "Browser recording captured from dashboard",
+            uploadedVideo,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Upload failed with status ${response.status}`);
+        }
+
+        const body = (await response.json()) as { processId: string };
+        processId = body.processId;
+      } catch (directError) {
+        const msg = directError instanceof Error ? directError.message : String(directError);
+        if (msg.includes("503") || msg.includes("Direct upload is unavailable")) {
+          setStatusText("Using local storage (R2 not configured)...");
+          processId = await uploadVideoInline(videoBlob, startedAt, completedAt);
+        } else {
+          throw directError;
+        }
       }
 
-      const { processId } = await response.json();
       setStatusText("Done. Opening results...");
       router.push(`/recording-complete?processId=${encodeURIComponent(processId)}`);
     } catch (error) {
@@ -210,7 +291,7 @@ export function Dashboard() {
     chunksRef.current = [];
     startedAtRef.current = null;
     setResolution(null);
-  }, [sourceTabId, router, stopStreamTracks, uploadVideoDirect]);
+  }, [sourceTabId, router, stopStreamTracks, uploadVideoDirect, uploadVideoInline]);
 
   // Keep stopRecordingRef in sync
   stopRecordingRef.current = stopRecording;
@@ -224,28 +305,40 @@ export function Dashboard() {
       const completedAt = startedAt;
 
       try {
-        const uploadedVideo = await uploadVideoDirect(file, file.name);
-        setStatusText("Finalizing uploaded recording...");
+        let processId: string;
 
-        const response = await fetch("/api/process/complete", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            sourceTabId: sourceTabId || null,
-            startedAt,
-            completedAt,
-            note: `Uploaded recording: ${file.name}`,
-            uploadedVideo,
-          }),
-        });
+        try {
+          const uploadedVideo = await uploadVideoDirect(file, file.name);
+          setStatusText("Finalizing uploaded recording...");
 
-        if (!response.ok) {
-          throw new Error(`Upload failed with status ${response.status}`);
+          const response = await fetch("/api/process/complete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sourceTabId: sourceTabId || null,
+              startedAt,
+              completedAt,
+              note: `Uploaded recording: ${file.name}`,
+              uploadedVideo,
+            }),
+          });
+
+          if (!response.ok) {
+            throw new Error(`Upload failed with status ${response.status}`);
+          }
+
+          const body = (await response.json()) as { processId: string };
+          processId = body.processId;
+        } catch (directError) {
+          const msg = directError instanceof Error ? directError.message : String(directError);
+          if (msg.includes("503") || msg.includes("Direct upload is unavailable")) {
+            setStatusText("Using local storage (R2 not configured)...");
+            processId = await uploadVideoInline(file, startedAt, completedAt);
+          } else {
+            throw directError;
+          }
         }
 
-        const { processId } = (await response.json()) as { processId: string };
         setStatusText("Upload complete. Opening results...");
         router.push(`/recording-complete?processId=${encodeURIComponent(processId)}`);
       } catch (error) {
@@ -253,7 +346,7 @@ export function Dashboard() {
         setRecordingState("idle");
       }
     },
-    [router, sourceTabId, uploadVideoDirect]
+    [router, sourceTabId, uploadVideoDirect, uploadVideoInline]
   );
 
   const handleUploadInputChange = useCallback(
@@ -269,46 +362,53 @@ export function Dashboard() {
   const startRecording = useCallback(async (requireAudio = false) => {
     if (recordingState !== "idle") return;
     setRecordingState("starting");
-    setStatusText(
-      requireAudio
-        ? "Choose what to record and enable audio in the picker..."
-        : "Choose what to record (tab/window/screen) in the picker..."
-    );
+
+    let micStream: MediaStream | null = null;
+    if (requireAudio) {
+      setStatusText("Allow microphone access (required for audio transcription)...");
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        setStatusText("Microphone denied. Click Allow when prompted, then try again.");
+        setRecordingState("idle");
+        return;
+      }
+      setStatusText("Now choose what to share (tab, window, or screen)...");
+    } else {
+      setStatusText("Choose what to record (tab/window/screen) in the picker...");
+    }
 
     let displayStream: MediaStream;
     try {
       displayStream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 30, max: 30 } },
-        audio: requireAudio,
+        audio: requireAudio && !micStream,
       });
     } catch {
+      if (micStream) for (const t of micStream.getTracks()) t.stop();
       setStatusText("Recording was cancelled or permission was denied.");
       setRecordingState("idle");
       return;
     }
 
-    let stream = displayStream;
+    let stream: MediaStream;
     let usingMicrophoneFallback = false;
-    if (requireAudio && stream.getAudioTracks().length === 0) {
-      try {
-        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const [micTrack] = micStream.getAudioTracks();
-        if (micTrack) {
-          stream = new MediaStream([...displayStream.getVideoTracks(), micTrack]);
-          usingMicrophoneFallback = true;
-        }
-      } catch {
-        // Keep going so we can show a specific "no audio captured" message below.
+    if (requireAudio && micStream) {
+      const [micTrack] = micStream.getAudioTracks();
+      if (micTrack) {
+        stream = new MediaStream([...displayStream.getVideoTracks(), micTrack]);
+        usingMicrophoneFallback = true;
+      } else {
+        stream = displayStream;
       }
+    } else {
+      stream = displayStream;
     }
 
     if (requireAudio && stream.getAudioTracks().length === 0) {
-      for (const track of displayStream.getTracks()) {
-        track.stop();
-      }
-      setStatusText(
-        "No audio source was captured. Enable tab audio or allow microphone access, then try again."
-      );
+      for (const track of stream.getTracks()) track.stop();
+      if (micStream) for (const t of micStream.getTracks()) t.stop();
+      setStatusText("No audio captured. Use Record with Audio and allow microphone.");
       setRecordingState("idle");
       return;
     }
@@ -349,7 +449,7 @@ export function Dashboard() {
       };
     }
 
-    recorder.start(1000);
+    recorder.start(250);
     setRecordingState("recording");
 
     if (settings?.width && settings?.height) {
@@ -460,6 +560,7 @@ export function Dashboard() {
                       void startRecording(true);
                     }}
                     disabled={isBusy}
+                    title="Records screen + microphone for transcription"
                   >
                     <Mic size={15} />
                     <span>Record with Audio</span>
@@ -545,11 +646,12 @@ export function Dashboard() {
                         duration: 0.5,
                         ease: [0.22, 1, 0.36, 1]
                       }}
-                      style={{ display: 'contents' }}
+                      className={styles.workflowRecordingWrapper}
                     >
                       <Link
                         href={`/studio/${encodeURIComponent(recording.id)}`}
                         className={styles.workflowRecordingCard}
+                        aria-disabled={deletingId === recording.id}
                       >
                         <div className={styles.workflowRecordingVideoWrap}>
                           {recording.hasVideo ? (
@@ -575,6 +677,16 @@ export function Dashboard() {
                           <ExternalLink size={16} />
                         </div>
                       </Link>
+                      <button
+                        type="button"
+                        className={styles.workflowRecordingDelete}
+                        onClick={(e) => handleDeleteRecording(e, recording.id)}
+                        disabled={deletingId === recording.id}
+                        aria-label="Delete recording"
+                        title="Delete recording"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </motion.div>
                   ))}
                 </div>

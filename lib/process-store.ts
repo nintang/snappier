@@ -40,19 +40,10 @@ export type {
   ProcessVideo,
   ProcessVideoInput,
   ProcessAnalysisPatch,
+  Transcript,
+  TranscriptSegment,
 } from "@/lib/process-types";
 export { isRunningAnalysisStatus } from "@/lib/process-types";
-
-export type TranscriptSegment = {
-  startMs: number;
-  endMs: number;
-  text: string;
-};
-
-export type Transcript = {
-  fullText: string;
-  segments: TranscriptSegment[];
-};
 
 // Import types for internal use
 import type {
@@ -75,6 +66,7 @@ import type {
   ProcessVideo,
   ProcessVideoInput,
   ProcessAnalysisPatch,
+  Transcript,
 } from "@/lib/process-types";
 import { isRunningAnalysisStatus } from "@/lib/process-types";
 
@@ -302,17 +294,18 @@ export async function patchProcessAnalysis(
 export async function patchProcessAiSteps(
   id: string,
   aiSteps: AiWorkflowStep[],
-  options?: { analysis?: ProcessAnalysisPatch },
+  options?: { analysis?: ProcessAnalysisPatch; transcript?: Transcript | null },
   ownerId?: string | null
 ) {
   return updateProcessResult(id, (current) => {
-    const next: ProcessPayload = {
+    let next: ProcessPayload = {
       ...current,
       aiSteps,
     };
-
+    if (options?.transcript) {
+      next = { ...next, transcript: options.transcript };
+    }
     if (!options?.analysis) return next;
-
     return {
       ...next,
       analysis: mergeProcessAnalysisState(current.analysis, options.analysis, {
@@ -391,6 +384,26 @@ function inferDefaultAnalysisStatus(options: { hasVideo: boolean; hasAiSteps: bo
   if (options.hasAiSteps) return "completed" as const;
   if (options.hasVideo) return "idle" as const;
   return "not_available" as const;
+}
+
+function normalizeTranscript(value: unknown): Transcript | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const fullText = typeof raw.fullText === "string" ? raw.fullText.trim() : "";
+  const segmentsRaw = Array.isArray(raw.segments) ? raw.segments : [];
+  const segments = segmentsRaw
+    .filter((s): s is Record<string, unknown> => s && typeof s === "object")
+    .map((s) => ({
+      startMs: Math.max(0, Math.trunc(Number(s.startMs) || 0)),
+      endMs: Math.max(0, Math.trunc(Number(s.endMs) || 0)),
+      text: typeof s.text === "string" ? s.text.trim() : "",
+    }))
+    .filter((s) => s.text.length > 0);
+  if (!fullText && segments.length === 0) return null;
+  return {
+    fullText: fullText || segments.map((s) => s.text).join(" ").trim(),
+    segments,
+  };
 }
 
 function nowIsoTimestamp() {
@@ -1524,6 +1537,8 @@ export async function getProcessResult(id: string, ownerId?: string | null) {
       fallbackTimestamp: completedAt,
     });
 
+    const transcript = normalizeTranscript(parsedRecord.transcript);
+
     const normalizedPayload = {
       sourceTabId,
       startedAt,
@@ -1534,6 +1549,7 @@ export async function getProcessResult(id: string, ownerId?: string | null) {
       trace: trace ?? null,
       aiSteps: aiSteps.length > 0 ? aiSteps : null,
       analysis,
+      transcript: transcript ?? undefined,
     } satisfies ProcessPayload;
     const migratedLegacyTrace = Boolean(trace && (!traceWasCompact || !traceHadDeterministicPlan));
     const rawAnalysis = isRecord(parsedRecord.analysis) ? parsedRecord.analysis : null;
@@ -1565,9 +1581,11 @@ export async function listProcessResults(limit = 50, ownerId?: string | null) {
     })
   );
 
-  return records
-    .filter((record): record is { id: string; payload: ProcessPayload } => Boolean(record))
-    .sort((left, right) => Date.parse(right.payload.completedAt) - Date.parse(left.payload.completedAt))
+  const validRecords = records.filter(
+    (r): r is NonNullable<typeof r> => r !== null
+  );
+  return validRecords
+    .sort((a, b) => Date.parse(b.payload.completedAt) - Date.parse(a.payload.completedAt))
     .slice(0, normalizedLimit);
 }
 

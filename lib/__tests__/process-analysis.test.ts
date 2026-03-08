@@ -201,7 +201,7 @@ describe("process-analysis orchestrator", () => {
       expect(mocked.analyzeVideoWithGemini).toHaveBeenCalledTimes(1);
       expect(release).not.toBeNull();
     });
-    release?.();
+    (release as (() => void) | null)?.();
     const finalPayload = await waitForTerminalAnalysis(processId);
     expect(finalPayload?.analysis.status).toBe("completed");
 

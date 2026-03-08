@@ -4,10 +4,12 @@ import {
   isRunningAnalysisStatus,
   patchProcessAiSteps,
   patchProcessAnalysis,
+  patchProcessTranscript,
   updateProcessResult,
   type ProcessAnalysisStatus,
   type ProcessPayload,
 } from "@/lib/process-store";
+import { transcribeWithWhisper } from "@/lib/transcription";
 import { analyzeVideoWithGemini, mapVideoStepsToAiWorkflowSteps } from "@/lib/video-understanding";
 
 const runningAnalysisJobs = new Map<string, Promise<void>>();
@@ -67,8 +69,28 @@ async function runProcessAnalysisJob(
     }
 
     const fileName = payload.video.fileName || `${processId}.webm`;
-    const videoFile = new File([video.bytes], fileName, {
+    const bytes = new Uint8Array(video.bytes);
+    const videoFile = new File([bytes], fileName, {
       type: video.mimeType || payload.video.mimeType || "video/webm",
+    });
+
+    // Run transcription in parallel with Gemini. When ready, patch immediately so the
+    // transcript appears in the UI before analysis completes (client polls during analysis).
+    const transcriptPromise = transcribeWithWhisper({
+      bytes,
+      mimeType: video.mimeType || payload.video.mimeType,
+      fileName: payload.video.fileName || fileName,
+    }).then(
+      (t) => t,
+      (err) => {
+        console.warn("[process-analysis] Transcription skipped:", err instanceof Error ? err.message : err);
+        return null;
+      }
+    );
+
+    // Fire-and-forget: patch transcript as soon as it's ready so client can show it early
+    void transcriptPromise.then((t) => {
+      if (t) void patchProcessTranscript(processId, t, ownerId);
     });
 
     const analysis = await analyzeVideoWithGemini({
@@ -90,6 +112,8 @@ async function runProcessAnalysisJob(
       throw new Error("Gemini returned no actionable steps.");
     }
 
+    const transcript = await transcriptPromise;
+
     await patchProcessAiSteps(processId, mappedSteps, {
       analysis: {
         status: "completed",
@@ -99,6 +123,7 @@ async function runProcessAnalysisJob(
         model: analysis.model,
         attempt,
       },
+      transcript: transcript ?? undefined,
     }, ownerId);
   } catch (error) {
     const message =
@@ -227,11 +252,51 @@ export async function triggerProcessAnalysis(
   };
 }
 
+const runningTranscriptionJobs = new Set<string>();
+
+/**
+ * Runs transcription only (no Gemini). Use for processes that have video and completed
+ * analysis but no transcript (e.g. older recordings). Patches transcript when ready.
+ */
+export async function runTranscriptionOnlyIfNeeded(
+  processId: string,
+  ownerId?: string
+): Promise<void> {
+  const key = `${ownerId ?? "global"}:${processId}`;
+  if (runningTranscriptionJobs.has(key)) return;
+
+  const payload = await getProcessResult(processId, ownerId);
+  if (!payload?.video) return;
+  if (isRunningAnalysisStatus(payload.analysis?.status)) return;
+  const hasTranscript = payload.transcript && (payload.transcript.fullText || (payload.transcript.segments?.length ?? 0) > 0);
+  if (hasTranscript) return;
+
+  runningTranscriptionJobs.add(key);
+  try {
+    const video = await getProcessVideoData(processId, ownerId);
+    if (!video) return;
+    const bytes = new Uint8Array(video.bytes);
+    const transcript = await transcribeWithWhisper({
+      bytes,
+      mimeType: video.mimeType,
+      fileName: payload.video!.fileName || `${processId}.webm`,
+    });
+    if (transcript) await patchProcessTranscript(processId, transcript, ownerId);
+  } catch (err) {
+    console.warn("[process-analysis] Transcription-only skipped:", err instanceof Error ? err.message : err);
+  } finally {
+    runningTranscriptionJobs.delete(key);
+  }
+}
+
 export async function ensureProcessAnalysisRunning(processId: string, ownerId?: string) {
   const jobKey = getAnalysisJobKey(processId, ownerId);
   const process = await getProcessResult(processId, ownerId);
   if (!process) return null;
-  if (!isRunningAnalysisStatus(process.analysis.status)) return process;
+  if (!isRunningAnalysisStatus(process.analysis.status)) {
+    void runTranscriptionOnlyIfNeeded(processId, ownerId);
+    return process;
+  }
   if (runningAnalysisJobs.has(jobKey)) return process;
 
   const resumed = await triggerProcessAnalysis(processId, { resumeRunning: true }, ownerId);

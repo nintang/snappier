@@ -309,6 +309,17 @@ export type ProcessAnalysisState = {
   attempt: number;
 };
 
+export type TranscriptSegment = {
+  startMs: number;
+  endMs: number;
+  text: string;
+};
+
+export type Transcript = {
+  fullText: string;
+  segments: TranscriptSegment[];
+};
+
 export type ProcessPayload = {
   sourceTabId: number | null;
   startedAt: string;
@@ -319,6 +330,7 @@ export type ProcessPayload = {
   trace: SessionTraceV2 | null;
   aiSteps: AiWorkflowStep[] | null;
   analysis: ProcessAnalysisState;
+  transcript?: Transcript;
 };
 
 export type ProcessVideo = {

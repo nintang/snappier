@@ -248,6 +248,34 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
     };
   }, [processData?.analysis.status, workflowId]);
 
+  // Refetch when we have video + completed analysis but no transcript (background transcription may be running)
+  useEffect(() => {
+    if (!processData?.video || isRunningAnalysisStatus(processData?.analysis?.status ?? "")) return;
+    const hasTranscript = processData.transcript && (processData.transcript.fullText || (processData.transcript.segments?.length ?? 0) > 0);
+    if (hasTranscript) return;
+
+    let attempts = 0;
+    const maxAttempts = 6;
+    const interval = setInterval(async () => {
+      attempts++;
+      if (attempts > maxAttempts) {
+        clearInterval(interval);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/process/${encodeURIComponent(workflowId)}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const payload = (await res.json()) as ProcessPayload;
+        const nowHasTranscript = payload.transcript && (payload.transcript.fullText || (payload.transcript.segments?.length ?? 0) > 0);
+        if (nowHasTranscript) setProcessData(payload);
+      } catch {
+        // ignore
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [workflowId, processData?.video, processData?.analysis?.status, processData?.transcript]);
+
   const serverSteps = useMemo<StepData[]>(() => {
     if (!processData) return [];
     return buildWorkflowSteps(processData);
@@ -660,6 +688,7 @@ export function WorkflowStudio({ workflowId }: WorkflowStudioProps) {
           processId={workflowId}
           hasVideo={Boolean(processData.video)}
           timestamps={recordingTimestamps}
+          transcript={processData.transcript}
         />
         <div className={styles.centerPanel}>
           <StepsPanel

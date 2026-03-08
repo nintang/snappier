@@ -108,7 +108,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 20px;
+  padding: 0 20px;
 }
 
 .timestampsLabel {
@@ -123,10 +123,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 0;
+  padding: 4px 4px;
   width: 100%;
   text-align: left;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   min-width: 0;
   overflow: hidden;
 }
@@ -170,4 +170,54 @@
 .emptyTimestamps {
   font-size: 12px;
   color: var(--color-stone-400);
+}
+
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-height: 200px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 20px 20px;
+  border-top: 1px solid var(--color-stone-100);
+  padding-top: 16px;
+}
+
+.transcriptContent {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.transcriptSegment {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  width: 100%;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.transcriptSegment:hover {
+  background: var(--color-stone-100);
+}
+
+.transcriptTime {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-stone-400);
+  font-variant-numeric: tabular-nums;
+  width: 32px;
+  flex-shrink: 0;
+}
+
+.transcriptText {
+  font-size: 12px;
+  color: var(--color-stone-600);
+  line-height: 1.4;
 }

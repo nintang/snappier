@@ -359,6 +359,12 @@ export function inferWorkflowName(payload: ProcessPayload, fallback = "Recorded 
   return fallback;
 }
 
+/** Steps from AI (Gemini) or generated are already video-relative; trace-based steps need offset applied. */
+function toVideoRelativeMs(step: WorkflowStep, rawMs: number, offset: number): number {
+  const isVideoRelative = step.source === "ai" || step.source === "generated";
+  return isVideoRelative ? Math.max(0, rawMs) : Math.max(0, rawMs - offset);
+}
+
 export function buildRecordingTimestamps(
   steps: WorkflowStep[],
   maxEntries = 12,
@@ -367,11 +373,14 @@ export function buildRecordingTimestamps(
   const offset = Number.isFinite(videoOffsetMs) ? Math.max(0, videoOffsetMs) : 0;
   const limited = steps.slice(0, maxEntries);
   return limited.map((step, index) => {
-    const startMs = Math.max(0, Math.trunc(step.startMs) - offset);
+    const startMs = toVideoRelativeMs(step, Math.trunc(step.startMs), offset);
     const nextStep = limited[index + 1];
     const nextStartMs =
-      nextStep && Number.isFinite(nextStep.startMs) ? Math.max(0, Math.trunc(nextStep.startMs) - offset) : null;
-    const endMs = nextStartMs !== null ? Math.max(startMs + 1, nextStartMs) : Math.max(startMs + 1, Math.trunc(step.endMs) - offset);
+      nextStep && Number.isFinite(nextStep.startMs)
+        ? toVideoRelativeMs(nextStep, Math.trunc(nextStep.startMs), offset)
+        : null;
+    const rawEndMs = Math.trunc(step.endMs);
+    const endMs = nextStartMs !== null ? Math.max(startMs + 1, nextStartMs) : Math.max(startMs + 1, toVideoRelativeMs(step, rawEndMs, offset));
     const seconds = Math.floor(startMs / 1000);
     return {
       id: step.id,
